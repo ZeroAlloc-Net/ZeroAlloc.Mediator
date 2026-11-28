@@ -158,6 +158,10 @@ jobs:
           echo "MEDIATOR_VERSION=$version" >> "$GITHUB_ENV"
           dotnet pack src/ZeroAlloc.Mediator/ZeroAlloc.Mediator.csproj -c Release -o artifacts -p:Version="$version"
           dotnet pack src/ZeroAlloc.Mediator.Generator/ZeroAlloc.Mediator.Generator.csproj -c Release -o artifacts -p:Version="$version"
+          # Every bridge, so the consumer also loads the generators of the siblings they depend on.
+          for b in Authorization Cache Resilience Telemetry Validation; do
+            dotnet pack "src/ZeroAlloc.Mediator.$b/ZeroAlloc.Mediator.$b.csproj" -c Release -o artifacts -p:Version="$version"
+          done
 
       - name: Build and run the consumer
         working-directory: tests/ZeroAlloc.Mediator.Sdk10Smoke/Consumer
