@@ -7,11 +7,19 @@
     loads it, the generator is skipped with CS9057, the static Mediator class does not exist, and
     the build fails with CS0103.
 
+    It also references every bridge package. Each one pulls in a sibling (Authorization, Cache,
+    Resilience, Telemetry, Validation) whose own generators reach this consumer through the
+    dependency graph, and NuGet resolves each sibling to the bridge's floor. A sibling generator
+    on a newer Roslyn fails the build with CS9057.
+
     The parent folder's global.json pins the 10.0.1xx band with rollForward latestPatch, so a
     newer band cannot stand in for it. Run locally with a 10.0.1xx SDK installed:
       v=9.9.9-local.sha$(git rev-parse HEAD | cut -c1-7).$(date +%s)
       dotnet pack src/ZeroAlloc.Mediator -c Release -o artifacts -p:Version=$v
       dotnet pack src/ZeroAlloc.Mediator.Generator -c Release -o artifacts -p:Version=$v
+      for b in Authorization Cache Resilience Telemetry Validation; do
+        dotnet pack src/ZeroAlloc.Mediator.$b -c Release -o artifacts -p:Version=$v
+      done
       cd tests/ZeroAlloc.Mediator.Sdk10Smoke/Consumer
       dotnet run -c Release -p:ZeroAllocMediatorVersion=$v
     Not part of the solution; the sdk10-consumer job in ci.yml runs it.
@@ -33,5 +41,10 @@
   <ItemGroup>
     <PackageReference Include="ZeroAlloc.Mediator" Version="[$(ZeroAllocMediatorVersion)]" />
     <PackageReference Include="ZeroAlloc.Mediator.Generator" Version="[$(ZeroAllocMediatorVersion)]" />
+    <PackageReference Include="ZeroAlloc.Mediator.Authorization" Version="[$(ZeroAllocMediatorVersion)]" />
+    <PackageReference Include="ZeroAlloc.Mediator.Cache" Version="[$(ZeroAllocMediatorVersion)]" />
+    <PackageReference Include="ZeroAlloc.Mediator.Resilience" Version="[$(ZeroAllocMediatorVersion)]" />
+    <PackageReference Include="ZeroAlloc.Mediator.Telemetry" Version="[$(ZeroAllocMediatorVersion)]" />
+    <PackageReference Include="ZeroAlloc.Mediator.Validation" Version="[$(ZeroAllocMediatorVersion)]" />
   </ItemGroup>
 </Project>
