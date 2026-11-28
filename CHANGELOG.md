@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.0.2](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/compare/v7.0.1...v7.0.2) (2026-11-28)
+
+
+### Bug Fixes
+
+* raise the bridge packages to sibling releases built against Roslyn 5.0 ([#476](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/issues/476)) ([334c242](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/commit/334c24241a8fd272cf7f443f5e19506295a8d351))
+
 ## [7.0.1](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/compare/v7.0.0...v7.0.1) (2026-11-22)
 
 
