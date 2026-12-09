@@ -33,7 +33,6 @@ and Telemetry, add pipeline behaviors. All seven `src/` projects ship to NuGet f
 the net10.0 test leg needs that runtime. From `ci.yml`:
 
 ```bash
-dotnet tool restore
 dotnet restore
 dotnet build --no-restore -c Release
 dotnet test --no-build -c Release --verbosity normal --collect "XPlat Code Coverage" --settings coverage.runsettings --results-directory TestResults
