@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.0.3](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/compare/v7.0.2...v7.0.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** split .NET runtime packages per target framework ([975d1e1](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/commit/975d1e1aba59b8bea923b49d7a54ddbbb84cf37c))
+
 ## [7.0.2](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/compare/v7.0.1...v7.0.2) (2026-11-28)
 
 
