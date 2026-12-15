@@ -11,8 +11,8 @@ namespace ZeroAlloc.Mediator.Cache;
 public static class CacheRequestSettings
 {
     /// <summary>
-    /// Registers the cache settings of <typeparamref name="TRequest"/>. The generated module
-    /// initializer calls it once for every request type the assembly dispatches, with
+    /// Registers the cache settings of <typeparamref name="TRequest"/>. The generated dispatch
+    /// code calls it once for every request type the assembly dispatches, with
     /// <see langword="null"/> for a type without the attribute. A later call for the same type is
     /// ignored.
     /// </summary>

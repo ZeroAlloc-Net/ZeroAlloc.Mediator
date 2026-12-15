@@ -22,6 +22,8 @@ public sealed class ResilienceBehavior : IPipelineBehavior
         if (policies.IsEmpty)
             return await next(request, state, ct).ConfigureAwait(false);
 
+        policies.Fault?.Throw();
+
         var retry   = policies.Retry;
         var cb      = policies.CircuitBreaker;
         var timeout = policies.Timeout;

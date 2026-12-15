@@ -1,14 +1,13 @@
 namespace ZeroAlloc.Mediator.Cache;
 
-// Per-TRequest type: the settings registered by the generated module initializer, then a static
-// read per call.
+// Per-TRequest type: the settings the generated code registered, then a static read per call.
 internal static class CacheSettings<TRequest>
 {
     private static RequestCacheSettings? s_current;
 
-    // Null until the generated code registered the type. The generated Send of an assembly runs
-    // only after that assembly's module initializer, so null means the generator that compiled
-    // the dispatch is older than this package and did not emit the registration.
+    // Null until the generated code registered the type. Every generated Send that runs a
+    // pipeline registers its assembly's request types first, so null means the generator that
+    // compiled the dispatch is older than this package and did not emit the registration.
     internal static RequestCacheSettings? Current => Volatile.Read(ref s_current);
 
     internal static void Register(CacheResponseAttribute? attribute)

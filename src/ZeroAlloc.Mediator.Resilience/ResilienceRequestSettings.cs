@@ -11,7 +11,7 @@ namespace ZeroAlloc.Mediator.Resilience;
 public static class ResilienceRequestSettings
 {
     /// <summary>
-    /// Registers the policies of <typeparamref name="TRequest"/>. The generated module initializer
+    /// Registers the policies of <typeparamref name="TRequest"/>. The generated dispatch code
     /// calls it once for every request type the assembly dispatches, with <see langword="null"/>
     /// for an attribute the type does not carry. A later call for the same type is ignored, so a
     /// circuit breaker keeps its state.

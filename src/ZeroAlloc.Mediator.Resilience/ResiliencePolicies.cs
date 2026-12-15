@@ -2,15 +2,14 @@ using ZeroAlloc.Resilience;
 
 namespace ZeroAlloc.Mediator.Resilience;
 
-// Per-TRequest type: the policies registered by the generated module initializer, then a static
-// read per call.
+// Per-TRequest type: the policies the generated code registered, then a static read per call.
 internal static class ResiliencePolicies<TRequest>
 {
     private static RequestPolicies? s_current;
 
-    // Null until the generated code registered the type. The generated Send of an assembly runs
-    // only after that assembly's module initializer, so null means the generator that compiled
-    // the dispatch is older than this package and did not emit the registration.
+    // Null until the generated code registered the type. Every generated Send that runs a
+    // pipeline registers its assembly's request types first, so null means the generator that
+    // compiled the dispatch is older than this package and did not emit the registration.
     internal static RequestPolicies? Current => Volatile.Read(ref s_current);
 
     internal static void Register(
@@ -21,10 +20,18 @@ internal static class ResiliencePolicies<TRequest>
         if (Current is not null)
             return;
 
-        var policies = new RequestPolicies(
-            retry is null ? null : new RetryPolicy(retry.MaxAttempts, retry.BackoffMs, retry.Jitter, retry.PerAttemptTimeoutMs),
-            circuitBreaker is null ? null : new CircuitBreakerPolicy(circuitBreaker.MaxFailures, circuitBreaker.ResetMs, circuitBreaker.HalfOpenProbes),
-            timeout is null ? null : new TimeoutPolicy(timeout.Ms));
+        RequestPolicies policies;
+        try
+        {
+            policies = new RequestPolicies(
+                retry is null ? null : new RetryPolicy(retry.MaxAttempts, retry.BackoffMs, retry.Jitter, retry.PerAttemptTimeoutMs),
+                circuitBreaker is null ? null : new CircuitBreakerPolicy(circuitBreaker.MaxFailures, circuitBreaker.ResetMs, circuitBreaker.HalfOpenProbes),
+                timeout is null ? null : new TimeoutPolicy(timeout.Ms));
+        }
+        catch (ArgumentException ex)
+        {
+            policies = RequestPolicies.Faulted(ex);
+        }
 
         // First registration wins, so two assemblies that both register the type share one
         // circuit breaker.

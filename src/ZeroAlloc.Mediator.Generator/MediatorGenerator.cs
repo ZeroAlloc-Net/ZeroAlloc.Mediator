@@ -214,7 +214,7 @@ namespace ZeroAlloc.Mediator.Generator
 
             // Which request-settings registries the referenced packages offer. The behaviors in
             // ZeroAlloc.Mediator.Resilience and ZeroAlloc.Mediator.Cache read each request's
-            // attributes from these registries, which the emitted module initializer fills, so
+            // attributes from these registries, which the emitted Mediator.RequestSettings fills, so
             // they read no attributes at run time.
             var settingsRegistries = context.CompilationProvider
                 .Select(static (compilation, _) => new SettingsRegistries(
@@ -981,9 +981,16 @@ namespace ZeroAlloc.Mediator.Generator
             return "null";
         }
 
+        /// <summary>The field every Send that runs a pipeline reads before it, so the registration has run.</summary>
+        private const string RequestSettingsGuard = "global::ZeroAlloc.Mediator.Mediator.RequestSettings.Registered";
+
         /// <summary>
-        /// Emits the module initializer that hands each dispatched request type's resilience and
-        /// cache attributes to the registries of the referenced packages. It registers every
+        /// Emits <c>Mediator.RequestSettings</c>, whose static field initializer hands each
+        /// dispatched request type's resilience and cache attributes to the registries of the
+        /// referenced packages. Every generated Send that runs a pipeline reads
+        /// <see cref="RequestSettingsGuard"/> first, and the runtime runs a type's initializer
+        /// before the first read of one of its static fields, so the registration has finished
+        /// before any behavior runs, however other startup code is ordered. It registers every
         /// request type, attributed or not, so a behavior that finds a type unregistered knows the
         /// dispatch was compiled by a generator older than its package and fails loudly instead of
         /// silently skipping the request's policies.
@@ -991,25 +998,30 @@ namespace ZeroAlloc.Mediator.Generator
         private static void EmitRequestSettingsRegistration(
             StringBuilder sb, List<RequestHandlerInfo> requests, SettingsRegistries registries)
         {
-            if ((!registries.Resilience && !registries.Cache) || requests.Count == 0)
+            if (!registries.Any || requests.Count == 0)
                 return;
 
-            sb.AppendLine("        [global::System.Runtime.CompilerServices.ModuleInitializer]");
-            sb.AppendLine("        internal static void RegisterRequestSettings()");
+            sb.AppendLine("        internal static class RequestSettings");
             sb.AppendLine("        {");
+            sb.AppendLine("            internal static readonly bool Registered = Register();");
+            sb.AppendLine();
+            sb.AppendLine("            private static bool Register()");
+            sb.AppendLine("            {");
             var registered = new HashSet<string>(StringComparer.Ordinal);
             foreach (var request in requests)
             {
                 if (!registered.Add(request.RequestTypeName)) continue;
                 if (registries.Resilience)
                     sb.AppendLine(string.Format(
-                        "            global::{0}.Register<{1}>({2});",
+                        "                global::{0}.Register<{1}>({2});",
                         ResilienceRequestSettingsMetadataName, request.RequestTypeName, request.ResilienceSettings));
                 if (registries.Cache)
                     sb.AppendLine(string.Format(
-                        "            global::{0}.Register<{1}>({2});",
+                        "                global::{0}.Register<{1}>({2});",
                         CacheRequestSettingsMetadataName, request.RequestTypeName, request.CacheSettings));
             }
+            sb.AppendLine("                return true;");
+            sb.AppendLine("            }");
             sb.AppendLine("        }");
             sb.AppendLine();
         }
@@ -1089,7 +1101,7 @@ namespace ZeroAlloc.Mediator.Generator
             // Emit Send methods
             foreach (var handler in validRequests)
             {
-                EmitSendMethod(sb, handler, validPipelines, exceptionDescription);
+                EmitSendMethod(sb, handler, validPipelines, exceptionDescription, registries.Any);
             }
 
             EmitRequestSettingsRegistration(sb, validRequests, registries);
@@ -1119,7 +1131,7 @@ namespace ZeroAlloc.Mediator.Generator
             sb.AppendLine();
 
             // Emit MediatorService class
-            EmitMediatorService(sb, validRequests, validNotifications, publishableNotifications, validStreams, validPipelines, behaviorServices, activateBehaviorState, exceptionDescription);
+            EmitMediatorService(sb, validRequests, validNotifications, publishableNotifications, validStreams, validPipelines, behaviorServices, activateBehaviorState, exceptionDescription, registries.Any);
 
             sb.AppendLine("}");
 
@@ -1155,7 +1167,7 @@ namespace ZeroAlloc.Mediator.Generator
             StringBuilder sb,
             RequestHandlerInfo handler,
             List<PipelineBehaviorInfo> pipelines,
-            bool exceptionDescription)
+            bool exceptionDescription, bool guardRequestSettings)
         {
             var applicablePipelines = pipelines
                 .Where(p => (p.AppliesTo == null || p.AppliesTo == handler.RequestTypeName)
@@ -1171,6 +1183,8 @@ namespace ZeroAlloc.Mediator.Generator
                 "        public static async ValueTask<{0}> Send({1} request, CancellationToken ct = default)",
                 handler.ResponseTypeName, handler.RequestTypeName));
             sb.AppendLine("        {");
+            if (guardRequestSettings && applicablePipelines.Count > 0)
+                sb.AppendLine("            _ = " + RequestSettingsGuard + ";");
             sb.AppendLine("            using var __activity = _activitySource.StartActivity(\"mediator.send\");");
             sb.AppendLine(string.Format("            __activity?.SetTag(\"request.type\", \"{0}\");", requestSimpleName));
             sb.AppendLine("            try");
@@ -1725,7 +1739,7 @@ namespace ZeroAlloc.Mediator.Generator
             List<PipelineBehaviorInfo> pipelineBehaviors,
             BehaviorServicesMap behaviorServices,
             bool activateBehaviorState,
-            bool exceptionDescription)
+            bool exceptionDescription, bool guardRequestSettings)
         {
             sb.AppendLine("    internal partial class MediatorService : IMediator");
             sb.AppendLine("    {");
@@ -1764,6 +1778,8 @@ namespace ZeroAlloc.Mediator.Generator
                     "        public async global::System.Threading.Tasks.ValueTask<{0}> Send({1} request, global::System.Threading.CancellationToken ct)",
                     handler.ResponseTypeName, handler.RequestTypeName));
                 sb.AppendLine("        {");
+                if (guardRequestSettings && applicablePipelines.Count > 0)
+                    sb.AppendLine("            _ = " + RequestSettingsGuard + ";");
                 sb.AppendLine("            using var __activity = _activitySource.StartActivity(\"mediator.send\");");
                 sb.AppendLine(string.Format("            __activity?.SetTag(\"request.type\", \"{0}\");", requestSimpleName));
                 sb.AppendLine("            try");

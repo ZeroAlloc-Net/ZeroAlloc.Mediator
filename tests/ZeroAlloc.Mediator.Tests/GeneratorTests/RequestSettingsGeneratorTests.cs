@@ -7,8 +7,9 @@ namespace ZeroAlloc.Mediator.Tests.GeneratorTests;
 
 /// <summary>
 /// The generator hands each dispatched request type's resilience and cache attributes to the
-/// registries of ZeroAlloc.Mediator.Resilience and ZeroAlloc.Mediator.Cache in a module
-/// initializer, so their behaviors read no attributes at run time (#491).
+/// registries of ZeroAlloc.Mediator.Resilience and ZeroAlloc.Mediator.Cache from a static field
+/// initializer that every Send with a pipeline reads first, so their behaviors read no attributes
+/// at run time (#491).
 /// </summary>
 public class RequestSettingsGeneratorTests
 {
@@ -50,7 +51,7 @@ public class RequestSettingsGeneratorTests
     {
         var (output, _) = GeneratorTestHelper.RunGenerator(Source, BridgeReferences());
 
-        Assert.Contains("[global::System.Runtime.CompilerServices.ModuleInitializer]", output, StringComparison.Ordinal);
+        Assert.Contains("internal static readonly bool Registered = Register();", output, StringComparison.Ordinal);
         Assert.Contains(
             "global::ZeroAlloc.Mediator.Resilience.ResilienceRequestSettings.Register<global::TestApp.Attributed>(" +
             "new global::ZeroAlloc.Mediator.Resilience.MediatorRetryAttribute() { MaxAttempts = 4, BackoffMs = 10, Jitter = true }, " +
@@ -79,7 +80,7 @@ public class RequestSettingsGeneratorTests
     }
 
     [Fact]
-    public void WithoutTheBridgePackages_NoModuleInitializerIsEmitted()
+    public void WithoutTheBridgePackages_NoRegistrationIsEmitted()
     {
         var (output, _) = GeneratorTestHelper.RunGenerator("""
             using ZeroAlloc.Mediator;
@@ -93,8 +94,21 @@ public class RequestSettingsGeneratorTests
             }
             """);
 
-        Assert.DoesNotContain("ModuleInitializer", output, StringComparison.Ordinal);
         Assert.DoesNotContain("RequestSettings", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EverySendWithAPipeline_RunsTheRegistrationFirst()
+    {
+        // A static field read runs the type initializer first, so the registration is done
+        // before any behavior runs, whatever other startup code runs before the first Send.
+        var (output, _) = GeneratorTestHelper.RunGenerator(Source, BridgeReferences());
+
+        const string guard = "_ = global::ZeroAlloc.Mediator.Mediator.RequestSettings.Registered;";
+        var sends = output.Split("Send(").Length - 1;
+        var guards = output.Split(guard).Length - 1;
+        Assert.True(guards >= 4, $"expected a guard in the static and the IMediator Send of both requests, found {guards}");
+        Assert.True(guards <= sends);
     }
 
     [Fact]

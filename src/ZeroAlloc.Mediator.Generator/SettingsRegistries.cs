@@ -21,6 +21,9 @@ namespace ZeroAlloc.Mediator.Generator
         /// <summary>Whether ZeroAlloc.Mediator.Cache has <c>CacheRequestSettings</c>.</summary>
         public bool Cache { get; }
 
+        /// <summary>Whether any registry is there, so the registration is emitted.</summary>
+        public bool Any => Resilience || Cache;
+
         public bool Equals(SettingsRegistries other) => Resilience == other.Resilience && Cache == other.Cache;
 
         public override bool Equals(object? obj) => obj is SettingsRegistries other && Equals(other);

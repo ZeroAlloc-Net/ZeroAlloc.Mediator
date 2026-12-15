@@ -38,6 +38,16 @@ public readonly record struct ShortTimeoutRequest(int Value) : IRequest<int>;
 public readonly record struct UnregisteredRequest(int Value) : IRequest<int>;
 #pragma warning restore ZAM001
 
+// MaxAttempts = 0 is rejected by RetryPolicy. Registering it must not fail the other request
+// types; the error is thrown when this one is dispatched.
+[MediatorRetry(MaxAttempts = 0)]
+public readonly record struct InvalidRetryRequest(int Value) : IRequest<int>;
+
+public sealed class InvalidRetryRequestHandler : IRequestHandler<InvalidRetryRequest, int>
+{
+    public ValueTask<int> Handle(InvalidRetryRequest request, CancellationToken ct) => ValueTask.FromResult(0);
+}
+
 // Stub handlers — exist only to satisfy the source generator's ZAM001 diagnostic
 // (every IRequest<T> needs a registered handler). The actual resilience tests bypass
 // the dispatcher by calling ResilienceBehavior.Handle directly with a local lambda,
@@ -86,6 +96,13 @@ public sealed class ShortTimeoutRequestHandler : IRequestHandler<ShortTimeoutReq
 
 public sealed class ResilienceBehaviorTests
 {
+    public ResilienceBehaviorTests()
+    {
+        // These tests call the behavior directly, not through a generated Send, so they run the
+        // generated registration themselves.
+        _ = ZeroAlloc.Mediator.Mediator.RequestSettings.Registered;
+    }
+
     // ── Passthrough ───────────────────────────────────────────────────────────
 
     [Fact]
@@ -315,5 +332,15 @@ public sealed class ResilienceBehaviorTests
 
         Assert.Same(first, ResiliencePolicies<CbRequest>.Current);
         Assert.Null(ResiliencePolicies<CbRequest>.Current!.Retry);
+    }
+
+    [Fact]
+    public async Task Handle_RequestWithRejectedPolicyValue_ThrowsOnDispatchOfThatRequestOnly()
+    {
+        static ValueTask<int> Next(InvalidRetryRequest r, IServiceProvider? _, CancellationToken c) => ValueTask.FromResult(0);
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(
+            () => ResilienceBehavior.Handle(new InvalidRetryRequest(1), (IServiceProvider?)null, CancellationToken.None, Next).AsTask());
+        Assert.NotNull(ResiliencePolicies<RetryRequest>.Current!.Retry);
     }
 }
