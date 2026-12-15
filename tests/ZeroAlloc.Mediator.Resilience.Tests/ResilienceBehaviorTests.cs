@@ -32,6 +32,12 @@ public readonly record struct TimeoutRequest(int Value) : IRequest<int>;
 [MediatorTimeout(Ms = 50)]
 public readonly record struct ShortTimeoutRequest(int Value) : IRequest<int>;
 
+// No handler on purpose: the generator registers only the request types this assembly
+// dispatches, so this one stands for a dispatch compiled by an older generator.
+#pragma warning disable ZAM001
+public readonly record struct UnregisteredRequest(int Value) : IRequest<int>;
+#pragma warning restore ZAM001
+
 // Stub handlers — exist only to satisfy the source generator's ZAM001 diagnostic
 // (every IRequest<T> needs a registered handler). The actual resilience tests bypass
 // the dispatcher by calling ResilienceBehavior.Handle directly with a local lambda,
@@ -286,5 +292,28 @@ public sealed class ResilienceBehaviorTests
         var timeout = ResiliencePolicies<TimeoutRequest>.Current!.Timeout;
         Assert.NotNull(timeout);
         Assert.Equal(5_000, timeout!.TotalMs);
+    }
+
+    [Fact]
+    public async Task Handle_UnregisteredRequest_ThrowsNamingTheGenerator()
+    {
+        static ValueTask<int> Next(UnregisteredRequest r, IServiceProvider? _, CancellationToken c) => ValueTask.FromResult(0);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => ResilienceBehavior.Handle(new UnregisteredRequest(1), (IServiceProvider?)null, CancellationToken.None, Next).AsTask());
+
+        Assert.Contains("ZeroAlloc.Mediator.Generator", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(typeof(UnregisteredRequest).FullName!, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Register_SecondCallForTheSameType_KeepsTheFirstPolicies()
+    {
+        var first = ResiliencePolicies<CbRequest>.Current;
+
+        ResilienceRequestSettings.Register<CbRequest>(new MediatorRetryAttribute(), null, null);
+
+        Assert.Same(first, ResiliencePolicies<CbRequest>.Current);
+        Assert.Null(ResiliencePolicies<CbRequest>.Current!.Retry);
     }
 }
