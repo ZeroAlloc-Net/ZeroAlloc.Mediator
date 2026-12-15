@@ -33,6 +33,19 @@ namespace ZeroAlloc.Mediator.Generator
         private const string MediatorTracingAttributeMetadataName =
             "ZeroAlloc.Mediator.MediatorTracingAttribute";
 
+        private const string ResilienceRequestSettingsMetadataName =
+            "ZeroAlloc.Mediator.Resilience.ResilienceRequestSettings";
+        private const string CacheRequestSettingsMetadataName =
+            "ZeroAlloc.Mediator.Cache.CacheRequestSettings";
+        private const string MediatorRetryAttributeMetadataName =
+            "ZeroAlloc.Mediator.Resilience.MediatorRetryAttribute";
+        private const string MediatorCircuitBreakerAttributeMetadataName =
+            "ZeroAlloc.Mediator.Resilience.MediatorCircuitBreakerAttribute";
+        private const string MediatorTimeoutAttributeMetadataName =
+            "ZeroAlloc.Mediator.Resilience.MediatorTimeoutAttribute";
+        private const string CacheResponseAttributeMetadataName =
+            "ZeroAlloc.Mediator.Cache.CacheResponseAttribute";
+
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
             // Each transform returns one model per handler interface the class implements, so a
@@ -199,12 +212,22 @@ namespace ZeroAlloc.Mediator.Generator
             var spanExceptionDescription = context.CompilationProvider
                 .Select(static (compilation, _) => ReadSpanExceptionDescription(compilation));
 
+            // Which request-settings registries the referenced packages offer. The behaviors in
+            // ZeroAlloc.Mediator.Resilience and ZeroAlloc.Mediator.Cache read each request's
+            // attributes from these registries, which the emitted module initializer fills, so
+            // they read no attributes at run time.
+            var settingsRegistries = context.CompilationProvider
+                .Select(static (compilation, _) => new SettingsRegistries(
+                    compilation.GetTypeByMetadataName(ResilienceRequestSettingsMetadataName) != null,
+                    compilation.GetTypeByMetadataName(CacheRequestSettingsMetadataName) != null));
+
             var combined = requestHandlers
                 .Combine(notificationHandlers)
                 .Combine(streamHandlers)
                 .Combine(pipelineBehaviors.Combine(behaviorServices))
                 .Combine(notificationTypes)
                 .Combine(hasStateActivation.Combine(spanExceptionDescription))
+                .Combine(settingsRegistries)
                 .WithTrackingName(TrackingNames.EmitInputs);
 
             // Diagnostics have their own output, fed by the located models, so a moved handler
@@ -227,8 +250,10 @@ namespace ZeroAlloc.Mediator.Generator
                     sourceBehaviors: data.Left.Right.Left.AddRange(data.Left.Right.Right),
                     requestTypes: data.Right));
 
-            context.RegisterSourceOutput(combined, static (spc, data) =>
+            context.RegisterSourceOutput(combined, static (spc, all) =>
             {
+                var data = all.Left;
+                var registries = all.Right;
                 var requestInfos = data.Left.Left.Left.Left.Left;
                 var notificationInfos = data.Left.Left.Left.Left.Right;
                 var streamInfos = data.Left.Left.Left.Right;
@@ -238,7 +263,7 @@ namespace ZeroAlloc.Mediator.Generator
                 var activateBehaviorState = data.Right.Left;
                 var exceptionDescription = data.Right.Right;
 
-                var source = GenerateMediatorClass(requestInfos, notificationInfos, streamInfos, pipelineInfos, servicesMap, notificationTypeNames, activateBehaviorState, exceptionDescription);
+                var source = GenerateMediatorClass(requestInfos, notificationInfos, streamInfos, pipelineInfos, servicesMap, notificationTypeNames, activateBehaviorState, exceptionDescription, registries);
                 spc.AddSource("ZeroAlloc.Mediator.g.cs", source);
 
                 var handlerRegistrations = CollectHandlerRegistrations(requestInfos, notificationInfos, streamInfos);
@@ -460,7 +485,7 @@ namespace ZeroAlloc.Mediator.Generator
                     var hasParameterlessCtor = HasAccessibleParameterlessConstructor(symbol);
                     var location = LocationInfo.From(((ClassDeclarationSyntax)context.Node).Identifier.GetLocation());
                     (infos ??= ImmutableArray.CreateBuilder<RequestHandlerInfo>()).Add(
-                        new RequestHandlerInfo(requestType, responseType, handlerType, isValueType, hasParameterlessCtor, location, GetHandlerLifetime(symbol), symbol.IsAbstract, HasPublicConstructor(symbol), IsStateless(symbol)));
+                        new RequestHandlerInfo(requestType, responseType, handlerType, isValueType, hasParameterlessCtor, location, GetHandlerLifetime(symbol), symbol.IsAbstract, HasPublicConstructor(symbol), IsStateless(symbol), RenderResilienceSettings(iface.TypeArguments[0]), RenderAttribute(iface.TypeArguments[0], CacheResponseAttributeMetadataName)));
                 }
             }
 
@@ -908,6 +933,87 @@ namespace ZeroAlloc.Mediator.Generator
                 "}\r\n";
         }
 
+        /// <summary>
+        /// The arguments of a request type's <c>ResilienceRequestSettings.Register</c> call, one
+        /// per resilience attribute.
+        /// </summary>
+        private static string RenderResilienceSettings(ITypeSymbol requestType) =>
+            RenderAttribute(requestType, MediatorRetryAttributeMetadataName) + ", " +
+            RenderAttribute(requestType, MediatorCircuitBreakerAttributeMetadataName) + ", " +
+            RenderAttribute(requestType, MediatorTimeoutAttributeMetadataName);
+
+        /// <summary>
+        /// An expression that builds the attribute <paramref name="attributeMetadataName"/> as the
+        /// request type declares it, constructor arguments and named properties included, or
+        /// <c>null</c> when the type does not carry it. The attributes are declared with
+        /// <c>Inherited = false</c>, so only the type's own attributes count.
+        /// </summary>
+        private static string RenderAttribute(ITypeSymbol requestType, string attributeMetadataName)
+        {
+            foreach (var attribute in requestType.GetAttributes())
+            {
+                var attributeClass = attribute.AttributeClass;
+                if (attributeClass is null || attributeClass.ToDisplayString() != attributeMetadataName)
+                    continue;
+
+                var sb = new StringBuilder();
+                sb.Append("new ").Append(attributeClass.ToDisplayString(FullyQualifiedFormat)).Append('(');
+                for (var i = 0; i < attribute.ConstructorArguments.Length; i++)
+                {
+                    if (i > 0) sb.Append(", ");
+                    sb.Append(attribute.ConstructorArguments[i].ToCSharpString());
+                }
+                sb.Append(')');
+                if (attribute.NamedArguments.Length > 0)
+                {
+                    sb.Append(" { ");
+                    for (var i = 0; i < attribute.NamedArguments.Length; i++)
+                    {
+                        if (i > 0) sb.Append(", ");
+                        var named = attribute.NamedArguments[i];
+                        sb.Append(named.Key).Append(" = ").Append(named.Value.ToCSharpString());
+                    }
+                    sb.Append(" }");
+                }
+                return sb.ToString();
+            }
+
+            return "null";
+        }
+
+        /// <summary>
+        /// Emits the module initializer that hands each dispatched request type's resilience and
+        /// cache attributes to the registries of the referenced packages. It registers every
+        /// request type, attributed or not, so a behavior that finds a type unregistered knows the
+        /// dispatch was compiled by a generator older than its package and fails loudly instead of
+        /// silently skipping the request's policies.
+        /// </summary>
+        private static void EmitRequestSettingsRegistration(
+            StringBuilder sb, List<RequestHandlerInfo> requests, SettingsRegistries registries)
+        {
+            if ((!registries.Resilience && !registries.Cache) || requests.Count == 0)
+                return;
+
+            sb.AppendLine("        [global::System.Runtime.CompilerServices.ModuleInitializer]");
+            sb.AppendLine("        internal static void RegisterRequestSettings()");
+            sb.AppendLine("        {");
+            var registered = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var request in requests)
+            {
+                if (!registered.Add(request.RequestTypeName)) continue;
+                if (registries.Resilience)
+                    sb.AppendLine(string.Format(
+                        "            global::{0}.Register<{1}>({2});",
+                        ResilienceRequestSettingsMetadataName, request.RequestTypeName, request.ResilienceSettings));
+                if (registries.Cache)
+                    sb.AppendLine(string.Format(
+                        "            global::{0}.Register<{1}>({2});",
+                        CacheRequestSettingsMetadataName, request.RequestTypeName, request.CacheSettings));
+            }
+            sb.AppendLine("        }");
+            sb.AppendLine();
+        }
+
         private static string GenerateMediatorClass(
             ImmutableArray<RequestHandlerInfo> requestHandlers,
             ImmutableArray<NotificationHandlerInfo> notificationHandlers,
@@ -916,7 +1022,8 @@ namespace ZeroAlloc.Mediator.Generator
             BehaviorServicesMap behaviorServices,
             ImmutableArray<NotificationTypeInfo?> notificationTypes,
             bool activateBehaviorState,
-            bool exceptionDescription)
+            bool exceptionDescription,
+            SettingsRegistries registries)
         {
             var sb = new StringBuilder();
             sb.AppendLine("// <auto-generated />");
@@ -984,6 +1091,8 @@ namespace ZeroAlloc.Mediator.Generator
             {
                 EmitSendMethod(sb, handler, validPipelines, exceptionDescription);
             }
+
+            EmitRequestSettingsRegistration(sb, validRequests, registries);
 
             // Emit Publish methods
             EmitPublishMethods(sb, validNotifications, exceptionDescription);

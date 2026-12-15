@@ -170,6 +170,8 @@ The bridge behaviors use fixed orders with gaps between them, all below your own
 
 Give your own behavior an order between two of these to run it there. ZAM006 reports an order that ties with a referenced behavior, as it does for two of your own.
 
+`CacheBehavior` and `ResilienceBehavior` read no attributes at run time. The generator copies each dispatched request's `[CacheResponse]`, `[MediatorRetry]`, `[MediatorCircuitBreaker]` and `[MediatorTimeout]` into a module initializer, which registers them before the first `Send`. It registers request types without these attributes too, so a request the behavior finds unregistered means the dispatch was compiled by an older `ZeroAlloc.Mediator.Generator`; the behavior then throws `InvalidOperationException` instead of skipping the request's policies. Keep the generator on the same release as the bridge packages.
+
 ## Caching Responses
 
 `CacheBehavior` from `ZeroAlloc.Mediator.Cache` answers a request marked `[CacheResponse]` from an `IMemoryCache`:

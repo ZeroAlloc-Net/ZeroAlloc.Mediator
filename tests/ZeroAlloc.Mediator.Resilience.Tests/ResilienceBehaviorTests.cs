@@ -208,7 +208,7 @@ public sealed class ResilienceBehaviorTests
     {
         // Trip the circuit by injecting failures directly into the cached policy.
         // Uses CbTripRequest (dedicated type) so its circuit state is fully isolated.
-        var cb = ResilienceAttributeCache<CbTripRequest>.CircuitBreaker!;
+        var cb = ResiliencePolicies<CbTripRequest>.Current!.CircuitBreaker!;
 
         // Record enough failures to trip the circuit (MaxFailures = 2).
         cb.OnFailure(new InvalidOperationException("f1"));
@@ -253,37 +253,37 @@ public sealed class ResilienceBehaviorTests
         Assert.Equal(1, registrations);
     }
 
-    // ── Attribute cache ───────────────────────────────────────────────────────
+    // ── Registered policies ───────────────────────────────────────────────────
 
     [Fact]
-    public void ResilienceAttributeCache_PlainRequest_HasNoPolicies()
+    public void ResiliencePolicies_PlainRequest_HasNoPolicies()
     {
-        Assert.Null(ResilienceAttributeCache<PlainRequest>.Retry);
-        Assert.Null(ResilienceAttributeCache<PlainRequest>.CircuitBreaker);
-        Assert.Null(ResilienceAttributeCache<PlainRequest>.Timeout);
+        Assert.Null(ResiliencePolicies<PlainRequest>.Current!.Retry);
+        Assert.Null(ResiliencePolicies<PlainRequest>.Current!.CircuitBreaker);
+        Assert.Null(ResiliencePolicies<PlainRequest>.Current!.Timeout);
     }
 
     [Fact]
-    public void ResilienceAttributeCache_RetryRequest_HasRetryPolicy()
+    public void ResiliencePolicies_RetryRequest_HasRetryPolicy()
     {
-        var retry = ResilienceAttributeCache<RetryRequest>.Retry;
+        var retry = ResiliencePolicies<RetryRequest>.Current!.Retry;
         Assert.NotNull(retry);
         Assert.Equal(3, retry!.MaxAttempts);
         Assert.Equal(1, retry.BackoffMs);
     }
 
     [Fact]
-    public void ResilienceAttributeCache_CbRequest_HasCircuitBreakerPolicy()
+    public void ResiliencePolicies_CbRequest_HasCircuitBreakerPolicy()
     {
-        var cb = ResilienceAttributeCache<CbRequest>.CircuitBreaker;
+        var cb = ResiliencePolicies<CbRequest>.Current!.CircuitBreaker;
         Assert.NotNull(cb);
         Assert.Equal(CircuitBreakerState.Closed, cb!.State);
     }
 
     [Fact]
-    public void ResilienceAttributeCache_TimeoutRequest_HasTimeoutPolicy()
+    public void ResiliencePolicies_TimeoutRequest_HasTimeoutPolicy()
     {
-        var timeout = ResilienceAttributeCache<TimeoutRequest>.Timeout;
+        var timeout = ResiliencePolicies<TimeoutRequest>.Current!.Timeout;
         Assert.NotNull(timeout);
         Assert.Equal(5_000, timeout!.TotalMs);
     }
