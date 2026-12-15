@@ -32,6 +32,22 @@ public readonly record struct TimeoutRequest(int Value) : IRequest<int>;
 [MediatorTimeout(Ms = 50)]
 public readonly record struct ShortTimeoutRequest(int Value) : IRequest<int>;
 
+// No handler on purpose: the generator registers only the request types this assembly
+// dispatches, so this one stands for a dispatch compiled by an older generator.
+#pragma warning disable ZAM001
+public readonly record struct UnregisteredRequest(int Value) : IRequest<int>;
+#pragma warning restore ZAM001
+
+// MaxAttempts = 0 is rejected by RetryPolicy. Registering it must not fail the other request
+// types; the error is thrown when this one is dispatched.
+[MediatorRetry(MaxAttempts = 0)]
+public readonly record struct InvalidRetryRequest(int Value) : IRequest<int>;
+
+public sealed class InvalidRetryRequestHandler : IRequestHandler<InvalidRetryRequest, int>
+{
+    public ValueTask<int> Handle(InvalidRetryRequest request, CancellationToken ct) => ValueTask.FromResult(0);
+}
+
 // Stub handlers — exist only to satisfy the source generator's ZAM001 diagnostic
 // (every IRequest<T> needs a registered handler). The actual resilience tests bypass
 // the dispatcher by calling ResilienceBehavior.Handle directly with a local lambda,
@@ -80,6 +96,13 @@ public sealed class ShortTimeoutRequestHandler : IRequestHandler<ShortTimeoutReq
 
 public sealed class ResilienceBehaviorTests
 {
+    public ResilienceBehaviorTests()
+    {
+        // These tests call the behavior directly, not through a generated Send, so they run the
+        // generated registration themselves.
+        _ = ZeroAlloc.Mediator.Mediator.RequestSettings.Registered;
+    }
+
     // ── Passthrough ───────────────────────────────────────────────────────────
 
     [Fact]
@@ -208,7 +231,7 @@ public sealed class ResilienceBehaviorTests
     {
         // Trip the circuit by injecting failures directly into the cached policy.
         // Uses CbTripRequest (dedicated type) so its circuit state is fully isolated.
-        var cb = ResilienceAttributeCache<CbTripRequest>.CircuitBreaker!;
+        var cb = ResiliencePolicies<CbTripRequest>.Current!.CircuitBreaker!;
 
         // Record enough failures to trip the circuit (MaxFailures = 2).
         cb.OnFailure(new InvalidOperationException("f1"));
@@ -253,38 +276,71 @@ public sealed class ResilienceBehaviorTests
         Assert.Equal(1, registrations);
     }
 
-    // ── Attribute cache ───────────────────────────────────────────────────────
+    // ── Registered policies ───────────────────────────────────────────────────
 
     [Fact]
-    public void ResilienceAttributeCache_PlainRequest_HasNoPolicies()
+    public void ResiliencePolicies_PlainRequest_HasNoPolicies()
     {
-        Assert.Null(ResilienceAttributeCache<PlainRequest>.Retry);
-        Assert.Null(ResilienceAttributeCache<PlainRequest>.CircuitBreaker);
-        Assert.Null(ResilienceAttributeCache<PlainRequest>.Timeout);
+        Assert.Null(ResiliencePolicies<PlainRequest>.Current!.Retry);
+        Assert.Null(ResiliencePolicies<PlainRequest>.Current!.CircuitBreaker);
+        Assert.Null(ResiliencePolicies<PlainRequest>.Current!.Timeout);
     }
 
     [Fact]
-    public void ResilienceAttributeCache_RetryRequest_HasRetryPolicy()
+    public void ResiliencePolicies_RetryRequest_HasRetryPolicy()
     {
-        var retry = ResilienceAttributeCache<RetryRequest>.Retry;
+        var retry = ResiliencePolicies<RetryRequest>.Current!.Retry;
         Assert.NotNull(retry);
         Assert.Equal(3, retry!.MaxAttempts);
         Assert.Equal(1, retry.BackoffMs);
     }
 
     [Fact]
-    public void ResilienceAttributeCache_CbRequest_HasCircuitBreakerPolicy()
+    public void ResiliencePolicies_CbRequest_HasCircuitBreakerPolicy()
     {
-        var cb = ResilienceAttributeCache<CbRequest>.CircuitBreaker;
+        var cb = ResiliencePolicies<CbRequest>.Current!.CircuitBreaker;
         Assert.NotNull(cb);
         Assert.Equal(CircuitBreakerState.Closed, cb!.State);
     }
 
     [Fact]
-    public void ResilienceAttributeCache_TimeoutRequest_HasTimeoutPolicy()
+    public void ResiliencePolicies_TimeoutRequest_HasTimeoutPolicy()
     {
-        var timeout = ResilienceAttributeCache<TimeoutRequest>.Timeout;
+        var timeout = ResiliencePolicies<TimeoutRequest>.Current!.Timeout;
         Assert.NotNull(timeout);
         Assert.Equal(5_000, timeout!.TotalMs);
+    }
+
+    [Fact]
+    public async Task Handle_UnregisteredRequest_ThrowsNamingTheGenerator()
+    {
+        static ValueTask<int> Next(UnregisteredRequest r, IServiceProvider? _, CancellationToken c) => ValueTask.FromResult(0);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => ResilienceBehavior.Handle(new UnregisteredRequest(1), (IServiceProvider?)null, CancellationToken.None, Next).AsTask());
+
+        Assert.Contains("ZeroAlloc.Mediator.Generator", ex.Message, StringComparison.Ordinal);
+        Assert.Contains(typeof(UnregisteredRequest).FullName!, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Register_SecondCallForTheSameType_KeepsTheFirstPolicies()
+    {
+        var first = ResiliencePolicies<CbRequest>.Current;
+
+        ResilienceRequestSettings.Register<CbRequest>(new MediatorRetryAttribute(), null, null);
+
+        Assert.Same(first, ResiliencePolicies<CbRequest>.Current);
+        Assert.Null(ResiliencePolicies<CbRequest>.Current!.Retry);
+    }
+
+    [Fact]
+    public async Task Handle_RequestWithRejectedPolicyValue_ThrowsOnDispatchOfThatRequestOnly()
+    {
+        static ValueTask<int> Next(InvalidRetryRequest r, IServiceProvider? _, CancellationToken c) => ValueTask.FromResult(0);
+
+        await Assert.ThrowsAnyAsync<ArgumentException>(
+            () => ResilienceBehavior.Handle(new InvalidRetryRequest(1), (IServiceProvider?)null, CancellationToken.None, Next).AsTask());
+        Assert.NotNull(ResiliencePolicies<RetryRequest>.Current!.Retry);
     }
 }

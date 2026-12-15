@@ -9,8 +9,9 @@ namespace ZeroAlloc.Mediator.Cache;
 /// carries <see cref="CacheResponseAttribute"/>. The Mediator source generator puts it in the
 /// pipeline of every request once this package is referenced;
 /// <see cref="MediatorCacheServiceCollectionExtensions.WithCache"/> supplies the cache it stores
-/// responses in. Requests without the attribute pass through at the cost of one static field read
-/// per TRequest type.
+/// responses in. The generator registers each request type's attribute before the first Send, so no
+/// attribute is read at run time; requests without the attribute pass through at the cost of one
+/// static field read.
 /// </summary>
 // Order -500: after validation, so only valid requests reach the cache, and outside resilience,
 // so a cache hit skips the retries.
@@ -41,7 +42,7 @@ public sealed class CacheBehavior : IPipelineBehavior
         where TRequest : IRequest<TResponse>
         where TState : IServiceProvider?
     {
-        var attr = CacheAttributeCache<TRequest>.Attribute;
+        var attr = (CacheSettings<TRequest>.Current ?? throw CacheSettings<TRequest>.NotRegistered()).Attribute;
         if (attr is null)
             return await next(request, state, ct).ConfigureAwait(false);
 

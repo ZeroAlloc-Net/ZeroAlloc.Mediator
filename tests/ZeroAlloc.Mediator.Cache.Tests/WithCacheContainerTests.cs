@@ -27,6 +27,9 @@ public sealed class WithCacheContainerTests : IDisposable
 {
     public WithCacheContainerTests()
     {
+        // These tests call the behavior directly, not through a generated Send, so they run the
+        // generated registration themselves.
+        _ = ZeroAlloc.Mediator.Mediator.RequestSettings.Registered;
         CacheBehaviorState.Cache = null;
         CountedRequestHandler.Reset();
     }
