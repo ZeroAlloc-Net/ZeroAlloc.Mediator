@@ -67,6 +67,11 @@ public class SpanExceptionDescriptionGeneratorTests
     // Send, Publish, parallel Publish and CreateStream, once on Mediator and once on MediatorService.
     private const int ExpectedSpanCatches = 8;
 
+    // The same catches plus the ones in the non-async Send and Publish entry points, which turn a
+    // synchronous throw into a faulted ValueTask and have no span to mark: static Send, Publish and
+    // parallel Publish, and MediatorService.Send.
+    private const int ExpectedCatchClauses = ExpectedSpanCatches + 4;
+
     public static TheoryData<string> MessageFreeAttributes => new()
     {
         "",
@@ -79,7 +84,7 @@ public class SpanExceptionDescriptionGeneratorTests
     {
         var output = Generate("[assembly: ZeroAlloc.Mediator.MediatorTracing(ExceptionDescription = true)]");
 
-        Assert.Equal(ExpectedSpanCatches, Occurrences(output, CatchClause));
+        Assert.Equal(ExpectedCatchClauses, Occurrences(output, CatchClause));
         Assert.Equal(ExpectedSpanCatches, Occurrences(output, StatusWithMessage));
         Assert.Equal(ExpectedSpanCatches, Occurrences(output, ErrorTypeTag));
         Assert.Equal(0, Occurrences(output, StatusWithoutMessage));
@@ -91,7 +96,7 @@ public class SpanExceptionDescriptionGeneratorTests
     {
         var output = Generate(attribute);
 
-        Assert.Equal(ExpectedSpanCatches, Occurrences(output, CatchClause));
+        Assert.Equal(ExpectedCatchClauses, Occurrences(output, CatchClause));
         Assert.Equal(ExpectedSpanCatches, Occurrences(output, StatusWithoutMessage));
         Assert.Equal(ExpectedSpanCatches, Occurrences(output, ErrorTypeTag));
         Assert.DoesNotContain("__ex.Message", output, StringComparison.Ordinal);

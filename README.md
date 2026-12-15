@@ -11,7 +11,7 @@ A source-generated MediatR alternative for .NET 10 and .NET 11: requests, notifi
 
 ## Why ZeroAlloc.Mediator
 
-- **0 B per `Send` and `Publish`.** The static `Mediator` path, pipeline behaviors included, is held at zero bytes by `AllocationGate` tests. MediatR allocates 224 B per `Send` and 792 B per single-handler `Publish` in the same benchmark.
+- **0 B per `Send` and `Publish`.** The static `Mediator` path, pipeline behaviors included, is held at zero bytes by `AllocationGate` tests, for handlers that complete synchronously and also, for `Send`, when a handler suspends. A pipeline behavior that awaits `next`, or a sequential `Publish` whose first handler suspends, allocates what an `async` method does; see [when handlers suspend](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/blob/main/docs/performance.md#when-handlers-suspend). MediatR allocates 224 B per `Send` and 792 B per single-handler `Publish` in the same benchmark.
 - **3.9–20x faster than MediatR** on `Send` and `Publish` in the same BenchmarkDotNet run. Through `IMediator` resolved from a new scope per call, the way an ASP.NET Core request does, it is still 1.4–3.2x faster and allocates 176–200 B against MediatR's 352–1,232 B.
 - **Works under NativeAOT and trimming.** Dispatch is a generated, strongly-typed overload per request type: no reflection, no dictionary lookup, no handler scanning at startup. CI publishes and runs a NativeAOT sample on every build.
 - **Mistakes fail the build, not the request.** A request with no handler, two handlers for one request or a misconfigured behavior is reported by the generator as a compiler diagnostic.

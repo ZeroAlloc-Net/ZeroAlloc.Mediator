@@ -31,11 +31,25 @@ Four architectural decisions make zero allocation possible.
 The Roslyn source generator emits one strongly-typed overload per request type. No dictionary. No casting.
 
 ```csharp
-// Generated — called directly, zero lookup overhead
+// Generated (simplified): called directly, no lookup
 public static ValueTask<OrderId> Send(
     PlaceOrderCommand request, CancellationToken ct = default)
-    => (_placeOrderHandlerFactory?.Invoke() ?? new PlaceOrderHandler()).Handle(request, ct);
+{
+    if (_activitySource.HasListeners())
+        return __SendWithActivity(request, ct);   // async body: opens the span, tags errors
+    try
+    {
+        var handler = _placeOrderHandlerFactory?.Invoke() ?? new PlaceOrderHandler();
+        return handler.Handle(request, ct);       // the handler's own ValueTask, returned as is
+    }
+    catch (Exception ex)
+    {
+        return ValueTask.FromException<OrderId>(ex);
+    }
+}
 ```
+
+`Send` is not an `async` method. With nothing listening to the `ZeroAlloc.Mediator` `ActivitySource`, it returns whatever the handler returns, so there is no state machine to box even when the handler suspends. With a listener, the call goes to an `async` twin that keeps the span open for the whole handler lifetime. A handler that throws synchronously still surfaces the exception when the caller awaits, as before.
 
 Because the overload is resolved at compile time, the call site is a direct method invocation with no runtime type inspection or dictionary lookup.
 
@@ -44,15 +58,29 @@ Because the overload is resolved at compile time, the call site is a direct meth
 Behaviors become nested static lambda calls, not a list to iterate.
 
 ```csharp
-// Conceptual generated output with 2 behaviors
+// Generated (simplified) with 2 behaviors, same entry point as above
 public static ValueTask<OrderId> Send(PlaceOrderCommand request, CancellationToken ct = default)
-    => LoggingBehavior.Handle<PlaceOrderCommand, OrderId, IServiceProvider?>(request, null, ct,
-        static (req, state, token) => ValidationBehavior.Handle<PlaceOrderCommand, OrderId, IServiceProvider?>(req, state, token,
-            static (req2, _, token2) =>
-                (_placeOrderHandlerFactory?.Invoke() ?? new PlaceOrderHandler()).Handle(req2, token2)));
+{
+    if (_activitySource.HasListeners())
+        return __SendWithActivity(request, ct);
+    try
+    {
+        return LoggingBehavior.Handle<PlaceOrderCommand, OrderId, IServiceProvider?>(request, null, ct,
+            static (r1, s1, c1) => ValidationBehavior.Handle<PlaceOrderCommand, OrderId, IServiceProvider?>(r1, s1, c1,
+                static (r2, s2, c2) =>
+                {
+                    var handler = _placeOrderHandlerFactory?.Invoke() ?? new PlaceOrderHandler();
+                    return handler.Handle(r2, c2);
+                }));
+    }
+    catch (Exception ex)
+    {
+        return ValueTask.FromException<OrderId>(ex);
+    }
+}
 ```
 
-The pipeline is a static call chain baked in at code generation time. There is no `List<IPipelineBehavior>` allocated or iterated at runtime.
+The state (`null` here, the request's service provider for `IMediator.Send`) is threaded through `next`, so every lambda is `static` and created once. The pipeline is a static call chain baked in at code generation time. There is no `List<IPipelineBehavior>` allocated or iterated at runtime.
 
 ### 3. Value type requests
 
@@ -74,6 +102,26 @@ public ValueTask<OrderId> Handle(PlaceOrderCommand request, CancellationToken ct
 ```
 
 For I/O-bound handlers that do suspend, `ValueTask` still reduces overhead compared to `Task` on the fast path.
+
+### When handlers suspend
+
+A handler that returns a task that has not completed yet is the common case in real applications, and the 0 B rows below use handlers that complete synchronously. What the generated code adds for a pending handler, with no listener on the `ZeroAlloc.Mediator` `ActivitySource`, is gated by `PendingDispatchAllocationTests` with handlers that return a pending task:
+
+| Call | Pending handler | Before |
+|---|---:|---:|
+| `Mediator.Send`, with or without a pipeline behavior that forwards `next` | 0 B | 248 B |
+| `IMediator.Send`, with or without a pipeline behavior that forwards `next` | 0 B | 144 B |
+| `Mediator.Publish`, one handler, or the last of several pending | 0 B | 240 B |
+| `Mediator.Publish`, two handlers, the first pending | 248 B | 240 B |
+| `IMediator.Publish`, one handler | 152 B | 152 B |
+| `IMediator.Publish`, two handlers, the first pending | 160 B | 160 B |
+
+The handler's own task is returned as is, so the generated code adds nothing. The exceptions:
+
+- A sequential `Publish` must run the second handler after the first one finishes, so when a handler that is not the last is pending, the rest of the publish continues in an `async` method. That method's state machine is the 248 B.
+- `IMediator.Publish` is still an `async` method, because its handler loop is followed by an enumeration of `INotificationHandler<T>` from the container. A pending handler boxes its state machine.
+- A pipeline behavior that awaits `next` is an `async` method, and boxes its own state machine when `next` is pending. The bridge packages' behaviors apply to every request and are such behaviors, so with them referenced a pending `Send` allocates for each one.
+- With a listener on the source, `Send` and `Publish` open an `Activity` and keep their `async` bodies, so they allocate.
 
 ## Benchmark Results
 

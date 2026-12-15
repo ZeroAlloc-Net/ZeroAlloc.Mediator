@@ -979,6 +979,8 @@ namespace ZeroAlloc.Mediator.Generator
                 .Concat(validNotifications.Select(h => (h.HandlerTypeName, IsCached(h.HasParameterlessConstructor, h.IsAbstract, h.IsStateless))))
                 .Concat(validStreams.Select(h => (h.HandlerTypeName, IsCached(h.HasParameterlessConstructor, h.IsAbstract, h.IsStateless)))));
 
+            EmitCancellationHelpers(sb);
+
             // Emit Send methods
             foreach (var handler in validRequests)
             {
@@ -1042,6 +1044,27 @@ namespace ZeroAlloc.Mediator.Generator
             }
         }
 
+        // What the async methods did with an OperationCanceledException thrown before a task was
+        // returned: the async builder ends such a task Canceled, and awaiting it rethrows the very
+        // exception. The non-async entry points hand it to an async helper that rethrows it, so the
+        // builder does exactly that again. Failure path only, so it may allocate.
+        private static void EmitCancellationHelpers(StringBuilder sb)
+        {
+            sb.AppendLine("        private static async global::System.Threading.Tasks.ValueTask<T> __CanceledValueTask<T>(global::System.OperationCanceledException exception)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            await global::System.Threading.Tasks.Task.CompletedTask;");
+            sb.AppendLine("            global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();");
+            sb.AppendLine("            return default!;");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        private static async global::System.Threading.Tasks.ValueTask __CanceledValueTask(global::System.OperationCanceledException exception)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            await global::System.Threading.Tasks.Task.CompletedTask;");
+            sb.AppendLine("            global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+        }
+
         private static void EmitSendMethod(
             StringBuilder sb,
             RequestHandlerInfo handler,
@@ -1055,28 +1078,14 @@ namespace ZeroAlloc.Mediator.Generator
 
             var requestSimpleName = GetSimpleTypeName(handler.RequestTypeName);
 
-            // async/await is required here so the activity span covers the full handler lifetime.
-            // This forces an async state machine allocation per call even for synchronous handlers —
-            // an accepted telemetry cost. A custom ValueTask wrapper could eliminate this in a future revision.
-            sb.AppendLine(string.Format(
-                "        public static async ValueTask<{0}> Send({1} request, CancellationToken ct = default)",
-                handler.ResponseTypeName, handler.RequestTypeName));
-            sb.AppendLine("        {");
-            sb.AppendLine("            using var __activity = _activitySource.StartActivity(\"mediator.send\");");
-            sb.AppendLine(string.Format("            __activity?.SetTag(\"request.type\", \"{0}\");", requestSimpleName));
-            sb.AppendLine("            try");
-            sb.AppendLine("            {");
-
-            if (applicablePipelines.Count == 0)
-            {
-                var fieldName = GetFactoryFieldName(handler.HandlerTypeName);
-                var fallback = GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless);
-                sb.AppendLine(string.Format(
-                    "                var handler = {0}?.Invoke() ?? {1};",
-                    fieldName, fallback));
-                sb.AppendLine("                return await handler.Handle(request, ct);");
-            }
-            else
+            // Send is not async. With no listener on the ActivitySource it returns what the handler
+            // (or the first behavior of the chain) returns, so a handler that has not completed
+            // costs no state machine box. A synchronous throw is turned into a faulted ValueTask, so
+            // callers see the failure where they always did: when they await. With a listener the
+            // call goes to __SendWithActivity, whose async body keeps the span open for the full
+            // handler lifetime and tags the error.
+            string? chain = null;
+            if (applicablePipelines.Count != 0)
             {
                 var handlerTypeName = handler.HandlerTypeName;
                 var factoryFieldName = GetFactoryFieldName(handler.HandlerTypeName);
@@ -1096,7 +1105,59 @@ namespace ZeroAlloc.Mediator.Generator
                         depth),
                 };
 
-                var chain = PipelineEmitter.EmitChain(applicablePipelines, shape);
+                chain = PipelineEmitter.EmitChain(applicablePipelines, shape);
+            }
+
+            sb.AppendLine(string.Format(
+                "        public static ValueTask<{0}> Send({1} request, CancellationToken ct = default)",
+                handler.ResponseTypeName, handler.RequestTypeName));
+            sb.AppendLine("        {");
+            sb.AppendLine("            if (_activitySource.HasListeners())");
+            sb.AppendLine("                return __SendWithActivity(request, ct);");
+            sb.AppendLine("            try");
+            sb.AppendLine("            {");
+            if (chain is null)
+            {
+                var fieldName = GetFactoryFieldName(handler.HandlerTypeName);
+                var fallback = GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless);
+                sb.AppendLine(string.Format("                var handler = {0}?.Invoke() ?? {1};", fieldName, fallback));
+                sb.AppendLine("                return handler.Handle(request, ct);");
+            }
+            else
+            {
+                sb.AppendLine(string.Format("                return {0};", chain));
+            }
+            sb.AppendLine("            }");
+            sb.AppendLine("            catch (global::System.OperationCanceledException __oce)");
+            sb.AppendLine("            {");
+            sb.AppendLine(string.Format("                return __CanceledValueTask<{0}>(__oce);", handler.ResponseTypeName));
+            sb.AppendLine("            }");
+            sb.AppendLine("            catch (global::System.Exception __ex)");
+            sb.AppendLine("            {");
+            sb.AppendLine(string.Format("                return ValueTask.FromException<{0}>(__ex);", handler.ResponseTypeName));
+            sb.AppendLine("            }");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+
+            sb.AppendLine(string.Format(
+                "        private static async ValueTask<{0}> __SendWithActivity({1} request, CancellationToken ct)",
+                handler.ResponseTypeName, handler.RequestTypeName));
+            sb.AppendLine("        {");
+            sb.AppendLine("            using var __activity = _activitySource.StartActivity(\"mediator.send\");");
+            sb.AppendLine(string.Format("            __activity?.SetTag(\"request.type\", \"{0}\");", requestSimpleName));
+            sb.AppendLine("            try");
+            sb.AppendLine("            {");
+            if (chain is null)
+            {
+                var fieldName = GetFactoryFieldName(handler.HandlerTypeName);
+                var fallback = GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless);
+                sb.AppendLine(string.Format(
+                    "                var handler = {0}?.Invoke() ?? {1};",
+                    fieldName, fallback));
+                sb.AppendLine("                return await handler.Handle(request, ct);");
+            }
+            else
+            {
                 sb.AppendLine(string.Format("                return await {0};", chain));
             }
 
@@ -1150,60 +1211,150 @@ namespace ZeroAlloc.Mediator.Generator
 
                 var notificationSimpleName = GetSimpleTypeName(notificationType);
 
+                // Publish is not async, for the reason Send is not: with no listener on the
+                // ActivitySource a handler that has not completed costs no state machine box. A
+                // synchronous throw becomes a faulted ValueTask, as it was from the async method.
+                // With a listener the call goes to __PublishWithActivity, the span-covering body.
+                //
+                // Sequential: handlers run in order, each only after the previous one completed.
+                // While they complete synchronously the loop never leaves this frame. The first
+                // one that has not completed hands the rest to __PublishContinue, which awaits it
+                // and runs the handlers after it, so ordering and what is thrown are unchanged.
+                // Parallel: all handlers start here, as before; only when one is pending does the
+                // call wait on Task.WhenAll in __AwaitParallel.
+                sb.AppendLine(string.Format(
+                    "        public static ValueTask Publish({0} notification, CancellationToken ct = default)",
+                    notificationType));
+                sb.AppendLine("        {");
+                sb.AppendLine("            if (_activitySource.HasListeners())");
+                sb.AppendLine("                return __PublishWithActivity(notification, ct);");
+                sb.AppendLine("            try");
+                sb.AppendLine("            {");
                 if (isParallel)
                 {
+                    sb.AppendLine("                global::System.Threading.Tasks.Task[]? __pending = null;");
+                    sb.AppendLine("                var __pendingCount = 0;");
+                    foreach (var handler in allHandlers)
+                    {
+                        sb.AppendLine(string.Format(
+                            "                __TrackParallelHandler(({0}?.Invoke() ?? {1}).Handle({2}, ct), ref __pending, ref __pendingCount, {3});",
+                            GetFactoryFieldName(handler.HandlerTypeName),
+                            GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless),
+                            NotificationArgument(handler), allHandlers.Count));
+                    }
+
+                    sb.AppendLine("                return __pending is null ? default : __AwaitParallel(__pending, __pendingCount);");
+                }
+                else
+                {
+                    for (var i = 0; i < allHandlers.Count; i++)
+                    {
+                        var handler = allHandlers[i];
+                        sb.AppendLine(string.Format(
+                            "                var __t{0} = ({1}?.Invoke() ?? {2}).Handle({3}, ct);",
+                            i,
+                            GetFactoryFieldName(handler.HandlerTypeName),
+                            GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless),
+                            NotificationArgument(handler)));
+                        if (i == allHandlers.Count - 1)
+                        {
+                            // Nothing runs after the last handler, so its task is the publish.
+                            sb.AppendLine(string.Format("                return __t{0};", i));
+                            continue;
+                        }
+
+                        sb.AppendLine(string.Format(
+                            "                if (!__t{0}.IsCompletedSuccessfully) return __PublishContinue(__t{0}, {1}, notification, ct);",
+                            i, i + 1));
+                        sb.AppendLine(string.Format("                __t{0}.GetAwaiter().GetResult();", i));
+                    }
+
+                }
+
+                sb.AppendLine("            }");
+                sb.AppendLine("            catch (global::System.OperationCanceledException __oce)");
+                sb.AppendLine("            {");
+                sb.AppendLine("                return __CanceledValueTask(__oce);");
+                sb.AppendLine("            }");
+                sb.AppendLine("            catch (global::System.Exception __ex)");
+                sb.AppendLine("            {");
+                sb.AppendLine("                return ValueTask.FromException(__ex);");
+                sb.AppendLine("            }");
+                sb.AppendLine("        }");
+                sb.AppendLine();
+
+                if (!isParallel && allHandlers.Count > 0)
+                {
                     sb.AppendLine(string.Format(
-                        "        public static async ValueTask Publish({0} notification, CancellationToken ct = default)",
+                        "        private static async ValueTask __PublishContinue(ValueTask pending, int next, {0} notification, CancellationToken ct)",
                         notificationType));
                     sb.AppendLine("        {");
-                    sb.AppendLine("            using var __activity = _activitySource.StartActivity(\"mediator.publish\");");
-                    sb.AppendLine(string.Format("            __activity?.SetTag(\"notification.type\", \"{0}\");", notificationSimpleName));
-                    sb.AppendLine("            try");
-                    sb.AppendLine("            {");
+                    sb.AppendLine("            await pending;");
+                    if (allHandlers.Count > 1)
+                    {
+                        sb.AppendLine("            switch (next)");
+                        sb.AppendLine("            {");
+                        for (var i = 1; i < allHandlers.Count; i++)
+                            sb.AppendLine(string.Format("                case {0}: goto __h{0};", i));
+                        sb.AppendLine("                default: return;");
+                        sb.AppendLine("            }");
+                        for (var i = 1; i < allHandlers.Count; i++)
+                        {
+                            var handler = allHandlers[i];
+                            sb.AppendLine(string.Format(
+                                "            __h{0}: await ({1}?.Invoke() ?? {2}).Handle({3}, ct);",
+                                i,
+                                GetFactoryFieldName(handler.HandlerTypeName),
+                                GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless),
+                                NotificationArgument(handler)));
+                        }
+                    }
 
+                    sb.AppendLine("        }");
+                    sb.AppendLine();
+                }
+
+                sb.AppendLine(string.Format(
+                    "        private static async ValueTask __PublishWithActivity({0} notification, CancellationToken ct)",
+                    notificationType));
+                sb.AppendLine("        {");
+                sb.AppendLine("            using var __activity = _activitySource.StartActivity(\"mediator.publish\");");
+                sb.AppendLine(string.Format("            __activity?.SetTag(\"notification.type\", \"{0}\");", notificationSimpleName));
+                sb.AppendLine("            try");
+                sb.AppendLine("            {");
+                if (isParallel)
+                {
                     // Only handlers that did not complete successfully reach Task.WhenAll, so a
                     // publish whose handlers all complete synchronously allocates nothing.
                     sb.AppendLine("                global::System.Threading.Tasks.Task[]? __pending = null;");
                     sb.AppendLine("                var __pendingCount = 0;");
                     foreach (var handler in allHandlers)
                     {
-                        var fieldName = GetFactoryFieldName(handler.HandlerTypeName);
-                        var fallback = GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless);
                         sb.AppendLine(string.Format(
                             "                __TrackParallelHandler(({0}?.Invoke() ?? {1}).Handle({2}, ct), ref __pending, ref __pendingCount, {3});",
-                            fieldName, fallback, NotificationArgument(handler), allHandlers.Count));
+                            GetFactoryFieldName(handler.HandlerTypeName),
+                            GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless),
+                            NotificationArgument(handler), allHandlers.Count));
                     }
 
                     sb.AppendLine("                if (__pending is not null)");
                     sb.AppendLine("                    await Task.WhenAll(__PendingTasks(__pending, __pendingCount));");
-                    sb.AppendLine("            }");
-                    EmitSpanErrorCatch(sb, exceptionDescription);
-                    sb.AppendLine("        }");
                 }
                 else
                 {
-                    sb.AppendLine(string.Format(
-                        "        public static async ValueTask Publish({0} notification, CancellationToken ct = default)",
-                        notificationType));
-                    sb.AppendLine("        {");
-                    sb.AppendLine("            using var __activity = _activitySource.StartActivity(\"mediator.publish\");");
-                    sb.AppendLine(string.Format("            __activity?.SetTag(\"notification.type\", \"{0}\");", notificationSimpleName));
-                    sb.AppendLine("            try");
-                    sb.AppendLine("            {");
-
                     foreach (var handler in allHandlers)
                     {
-                        var fieldName = GetFactoryFieldName(handler.HandlerTypeName);
-                        var fallback = GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless);
                         sb.AppendLine(string.Format(
                             "                await ({0}?.Invoke() ?? {1}).Handle({2}, ct);",
-                            fieldName, fallback, NotificationArgument(handler)));
+                            GetFactoryFieldName(handler.HandlerTypeName),
+                            GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless),
+                            NotificationArgument(handler)));
                     }
-
-                    sb.AppendLine("            }");
-                    EmitSpanErrorCatch(sb, exceptionDescription);
-                    sb.AppendLine("        }");
                 }
+
+                sb.AppendLine("            }");
+                EmitSpanErrorCatch(sb, exceptionDescription);
+                sb.AppendLine("        }");
 
                 sb.AppendLine();
             }
@@ -1233,6 +1384,9 @@ namespace ZeroAlloc.Mediator.Generator
             sb.AppendLine("            else if (count == pending.Length) global::System.Array.Resize(ref pending, count * 2);");
             sb.AppendLine("            pending[count++] = task.AsTask();");
             sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        private static async global::System.Threading.Tasks.ValueTask __AwaitParallel(global::System.Threading.Tasks.Task[] pending, int count)");
+            sb.AppendLine("            => await global::System.Threading.Tasks.Task.WhenAll(__PendingTasks(pending, count));");
             sb.AppendLine();
             sb.AppendLine("        private static global::System.Threading.Tasks.Task[] __PendingTasks(global::System.Threading.Tasks.Task[] pending, int count)");
             sb.AppendLine("        {");
@@ -1639,6 +1793,7 @@ namespace ZeroAlloc.Mediator.Generator
                 sb.AppendLine("        public MediatorService(global::System.IServiceProvider services) => _services = services;");
             }
             sb.AppendLine();
+            EmitCancellationHelpers(sb);
 
             // Request handlers — resolve from injected provider, wrap in pipeline behaviors,
             // and instrument with the same activity span as the static path.
@@ -1651,23 +1806,11 @@ namespace ZeroAlloc.Mediator.Generator
 
                 var requestSimpleName = GetSimpleTypeName(handler.RequestTypeName);
 
-                sb.AppendLine(string.Format(
-                    "        public async global::System.Threading.Tasks.ValueTask<{0}> Send({1} request, global::System.Threading.CancellationToken ct)",
-                    handler.ResponseTypeName, handler.RequestTypeName));
-                sb.AppendLine("        {");
-                sb.AppendLine("            using var __activity = _activitySource.StartActivity(\"mediator.send\");");
-                sb.AppendLine(string.Format("            __activity?.SetTag(\"request.type\", \"{0}\");", requestSimpleName));
-                sb.AppendLine("            try");
-                sb.AppendLine("            {");
-
-                if (applicablePipelines.Count == 0)
-                {
-                    sb.AppendLine(string.Format(
-                        "                var handler = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<{0}>(_services);",
-                        handler.HandlerTypeName));
-                    sb.AppendLine("                return await handler.Handle(request, ct).ConfigureAwait(false);");
-                }
-                else
+                // Not async, like the static Send: with no listener on the ActivitySource it returns
+                // what the handler or the first behavior returns, and a synchronous throw becomes
+                // a faulted ValueTask. With a listener it calls __SendWithActivity.
+                string? chain = null;
+                if (applicablePipelines.Count != 0)
                 {
                     // Pipeline behaviors are static, so they get the services of the request they
                     // handle as the state: this MediatorService's provider, which is the request's
@@ -1686,7 +1829,57 @@ namespace ZeroAlloc.Mediator.Generator
                             "{{ var handler = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<{0}>(s{1}); return handler.Handle(r{1}, c{1}); }}",
                             handlerTypeName, depth),
                     };
-                    var chain = PipelineEmitter.EmitChain(applicablePipelines, shape);
+                    chain = PipelineEmitter.EmitChain(applicablePipelines, shape);
+                }
+
+                var resolveHandler = string.Format(
+                    "var handler = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<{0}>(_services);",
+                    handler.HandlerTypeName);
+
+                sb.AppendLine(string.Format(
+                    "        public global::System.Threading.Tasks.ValueTask<{0}> Send({1} request, global::System.Threading.CancellationToken ct)",
+                    handler.ResponseTypeName, handler.RequestTypeName));
+                sb.AppendLine("        {");
+                sb.AppendLine("            if (_activitySource.HasListeners())");
+                sb.AppendLine("                return __SendWithActivity(request, ct);");
+                sb.AppendLine("            try");
+                sb.AppendLine("            {");
+                if (chain is null)
+                {
+                    sb.AppendLine("                " + resolveHandler);
+                    sb.AppendLine("                return handler.Handle(request, ct);");
+                }
+                else
+                {
+                    sb.AppendLine(string.Format("                return {0};", chain));
+                }
+                sb.AppendLine("            }");
+                sb.AppendLine("            catch (global::System.OperationCanceledException __oce)");
+                sb.AppendLine("            {");
+                sb.AppendLine(string.Format("                return __CanceledValueTask<{0}>(__oce);", handler.ResponseTypeName));
+                sb.AppendLine("            }");
+                sb.AppendLine("            catch (global::System.Exception __ex)");
+                sb.AppendLine("            {");
+                sb.AppendLine(string.Format("                return global::System.Threading.Tasks.ValueTask.FromException<{0}>(__ex);", handler.ResponseTypeName));
+                sb.AppendLine("            }");
+                sb.AppendLine("        }");
+                sb.AppendLine();
+
+                sb.AppendLine(string.Format(
+                    "        private async global::System.Threading.Tasks.ValueTask<{0}> __SendWithActivity({1} request, global::System.Threading.CancellationToken ct)",
+                    handler.ResponseTypeName, handler.RequestTypeName));
+                sb.AppendLine("        {");
+                sb.AppendLine("            using var __activity = _activitySource.StartActivity(\"mediator.send\");");
+                sb.AppendLine(string.Format("            __activity?.SetTag(\"request.type\", \"{0}\");", requestSimpleName));
+                sb.AppendLine("            try");
+                sb.AppendLine("            {");
+                if (chain is null)
+                {
+                    sb.AppendLine("                " + resolveHandler);
+                    sb.AppendLine("                return await handler.Handle(request, ct).ConfigureAwait(false);");
+                }
+                else
+                {
                     sb.AppendLine(string.Format("                return await {0}.ConfigureAwait(false);", chain));
                 }
 

@@ -47,6 +47,21 @@ public class MediatorBenchmarks
     public Task<string> MediatR_Send()
         => _mediatR.Send(new MBenchPing("test"), _ct);
 
+    // === Generated dispatch against a direct call ===
+    // Its own category, so the Send ratios above (MediatR against ZeroAlloc.Mediator) keep their
+    // baseline. Direct_Send is the hand-written floor: what the generated Send costs on top of
+    // calling the handler yourself, with no listener on the ActivitySource.
+
+    private readonly ZBenchPingHandler _direct = new();
+
+    [BenchmarkCategory("SendDirect"), Benchmark(Baseline = true)]
+    public ValueTask<string> Direct_Send()
+        => _direct.Handle(new ZBenchPing("test"), _ct);
+
+    [BenchmarkCategory("SendDirect"), Benchmark]
+    public ValueTask<string> ZeroAllocMediator_Send_VsDirect()
+        => ZeroAlloc.Mediator.Mediator.Send(new ZBenchPing("test"), _ct);
+
     // === Send with Pipeline ===
 
     [BenchmarkCategory("SendPipeline"), Benchmark(Baseline = true)]
