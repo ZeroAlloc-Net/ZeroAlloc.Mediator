@@ -33,7 +33,7 @@ public class NotificationDispatchGeneratorTests
         var (output, diagnostics) = GeneratorTestHelper.RunGenerator(source);
 
         Assert.Empty(diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
-        Assert.Contains("public static async ValueTask Publish(global::TestApp.UserCreated notification", output);
+        Assert.Contains("public static ValueTask Publish(global::TestApp.UserCreated notification", output);
         Assert.Contains("await", output);
     }
 
