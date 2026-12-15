@@ -40,6 +40,22 @@ public sealed class ThrowingEventHandler : INotificationHandler<ThrowingEvent>
     public ValueTask Handle(ThrowingEvent notification, CancellationToken ct) => throw new InvalidOperationException("sync throw");
 }
 
+public readonly record struct CancelingRequest(int Id) : IRequest<int>;
+
+public readonly record struct CancelingEvent(int Id) : INotification;
+
+[HandlerLifetime(ServiceLifetime.Singleton)]
+public sealed class CancelingHandler : IRequestHandler<CancelingRequest, int>
+{
+    public ValueTask<int> Handle(CancelingRequest request, CancellationToken ct) => throw new OperationCanceledException("sync cancel");
+}
+
+[HandlerLifetime(ServiceLifetime.Singleton)]
+public sealed class CancelingEventHandler : INotificationHandler<CancelingEvent>
+{
+    public ValueTask Handle(CancelingEvent notification, CancellationToken ct) => throw new OperationCanceledException("sync cancel");
+}
+
 public static class Pending
 {
     // Replaced at the start of every test, so each one begins with tasks that are still pending.
@@ -209,6 +225,30 @@ public sealed class PendingDispatchAllocationTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await send.ConfigureAwait(true));
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await diSend.ConfigureAwait(true));
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await publish.ConfigureAwait(true));
+    }
+
+    // The async builder ended a task Canceled, not Faulted, when an OperationCanceledException was
+    // thrown before any task was returned. The non-async entry points keep that.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SynchronousCancellation_CancelsTheReturnedTask(bool withListener)
+    {
+        using var listener = withListener ? Listen() : null;
+
+        var send = Mediator.Send(new CancelingRequest(1));
+        var diSend = _mediator.Send(new CancelingRequest(1), CancellationToken.None);
+        var publish = Mediator.Publish(new CancelingEvent(1));
+        var diPublish = _mediator.Publish(new CancelingEvent(1), CancellationToken.None);
+
+        Assert.True(send.IsCanceled);
+        Assert.True(diSend.IsCanceled);
+        Assert.True(publish.IsCanceled);
+        Assert.True(diPublish.IsCanceled);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await send.ConfigureAwait(true));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await diSend.ConfigureAwait(true));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await publish.ConfigureAwait(true));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await diPublish.ConfigureAwait(true));
     }
 
     // Handlers run in order, each after the previous one finished, also once the first is pending.

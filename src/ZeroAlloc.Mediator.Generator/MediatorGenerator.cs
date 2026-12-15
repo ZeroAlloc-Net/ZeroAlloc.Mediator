@@ -979,6 +979,8 @@ namespace ZeroAlloc.Mediator.Generator
                 .Concat(validNotifications.Select(h => (h.HandlerTypeName, IsCached(h.HasParameterlessConstructor, h.IsAbstract, h.IsStateless))))
                 .Concat(validStreams.Select(h => (h.HandlerTypeName, IsCached(h.HasParameterlessConstructor, h.IsAbstract, h.IsStateless)))));
 
+            EmitCancellationHelpers(sb);
+
             // Emit Send methods
             foreach (var handler in validRequests)
             {
@@ -1040,6 +1042,23 @@ namespace ZeroAlloc.Mediator.Generator
                 sb.AppendLine("        }");
                 sb.AppendLine();
             }
+        }
+
+        // What the async methods did with an OperationCanceledException thrown before a task was
+        // returned: the async builder ends such a task Canceled, not Faulted. The non-async entry
+        // points do the same, so IsCanceled is unchanged. Failure path only, so it may allocate.
+        private static void EmitCancellationHelpers(StringBuilder sb)
+        {
+            sb.AppendLine("        private static global::System.Threading.Tasks.ValueTask<T> __CanceledValueTask<T>(global::System.OperationCanceledException exception)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            var source = new global::System.Threading.Tasks.TaskCompletionSource<T>();");
+            sb.AppendLine("            source.TrySetCanceled(exception.CancellationToken);");
+            sb.AppendLine("            return new global::System.Threading.Tasks.ValueTask<T>(source.Task);");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        private static global::System.Threading.Tasks.ValueTask __CanceledValueTask(global::System.OperationCanceledException exception)");
+            sb.AppendLine("            => new global::System.Threading.Tasks.ValueTask(__CanceledValueTask<bool>(exception).AsTask());");
+            sb.AppendLine();
         }
 
         private static void EmitSendMethod(
@@ -1104,6 +1123,10 @@ namespace ZeroAlloc.Mediator.Generator
             {
                 sb.AppendLine(string.Format("                return {0};", chain));
             }
+            sb.AppendLine("            }");
+            sb.AppendLine("            catch (global::System.OperationCanceledException __oce)");
+            sb.AppendLine("            {");
+            sb.AppendLine(string.Format("                return __CanceledValueTask<{0}>(__oce);", handler.ResponseTypeName));
             sb.AppendLine("            }");
             sb.AppendLine("            catch (global::System.Exception __ex)");
             sb.AppendLine("            {");
@@ -1244,6 +1267,10 @@ namespace ZeroAlloc.Mediator.Generator
 
                 }
 
+                sb.AppendLine("            }");
+                sb.AppendLine("            catch (global::System.OperationCanceledException __oce)");
+                sb.AppendLine("            {");
+                sb.AppendLine("                return __CanceledValueTask(__oce);");
                 sb.AppendLine("            }");
                 sb.AppendLine("            catch (global::System.Exception __ex)");
                 sb.AppendLine("            {");
@@ -1762,6 +1789,7 @@ namespace ZeroAlloc.Mediator.Generator
                 sb.AppendLine("        public MediatorService(global::System.IServiceProvider services) => _services = services;");
             }
             sb.AppendLine();
+            EmitCancellationHelpers(sb);
 
             // Request handlers — resolve from injected provider, wrap in pipeline behaviors,
             // and instrument with the same activity span as the static path.
@@ -1821,6 +1849,10 @@ namespace ZeroAlloc.Mediator.Generator
                 {
                     sb.AppendLine(string.Format("                return {0};", chain));
                 }
+                sb.AppendLine("            }");
+                sb.AppendLine("            catch (global::System.OperationCanceledException __oce)");
+                sb.AppendLine("            {");
+                sb.AppendLine(string.Format("                return __CanceledValueTask<{0}>(__oce);", handler.ResponseTypeName));
                 sb.AppendLine("            }");
                 sb.AppendLine("            catch (global::System.Exception __ex)");
                 sb.AppendLine("            {");
