@@ -47,13 +47,17 @@ public readonly record struct CancelingEvent(int Id) : INotification;
 [HandlerLifetime(ServiceLifetime.Singleton)]
 public sealed class CancelingHandler : IRequestHandler<CancelingRequest, int>
 {
-    public ValueTask<int> Handle(CancelingRequest request, CancellationToken ct) => throw new OperationCanceledException("sync cancel");
+    public ValueTask<int> Handle(CancelingRequest request, CancellationToken ct) => throw Thrown;
+
+    public static readonly OperationCanceledException Thrown = new("sync cancel");
 }
 
 [HandlerLifetime(ServiceLifetime.Singleton)]
 public sealed class CancelingEventHandler : INotificationHandler<CancelingEvent>
 {
-    public ValueTask Handle(CancelingEvent notification, CancellationToken ct) => throw new OperationCanceledException("sync cancel");
+    public ValueTask Handle(CancelingEvent notification, CancellationToken ct) => throw Thrown;
+
+    public static readonly OperationCanceledException Thrown = new("sync cancel");
 }
 
 public static class Pending
@@ -245,10 +249,24 @@ public sealed class PendingDispatchAllocationTests : IDisposable
         Assert.True(diSend.IsCanceled);
         Assert.True(publish.IsCanceled);
         Assert.True(diPublish.IsCanceled);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await send.ConfigureAwait(true));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await diSend.ConfigureAwait(true));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await publish.ConfigureAwait(true));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await diPublish.ConfigureAwait(true));
+        Assert.Same(CancelingHandler.Thrown, await Caught(send));
+        Assert.Same(CancelingHandler.Thrown, await Caught(diSend));
+        Assert.Same(CancelingEventHandler.Thrown, await Caught(publish));
+        Assert.Same(CancelingEventHandler.Thrown, await Caught(diPublish));
+    }
+
+    private static async Task<Exception> Caught(ValueTask<int> task)
+    {
+        try { await task.ConfigureAwait(true); }
+        catch (OperationCanceledException e) { return e; }
+        throw new InvalidOperationException("The task did not throw.");
+    }
+
+    private static async Task<Exception> Caught(ValueTask task)
+    {
+        try { await task.ConfigureAwait(true); }
+        catch (OperationCanceledException e) { return e; }
+        throw new InvalidOperationException("The task did not throw.");
     }
 
     // Handlers run in order, each after the previous one finished, also once the first is pending.

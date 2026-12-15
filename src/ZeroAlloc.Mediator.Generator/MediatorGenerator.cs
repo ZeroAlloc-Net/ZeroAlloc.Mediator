@@ -1045,19 +1045,23 @@ namespace ZeroAlloc.Mediator.Generator
         }
 
         // What the async methods did with an OperationCanceledException thrown before a task was
-        // returned: the async builder ends such a task Canceled, not Faulted. The non-async entry
-        // points do the same, so IsCanceled is unchanged. Failure path only, so it may allocate.
+        // returned: the async builder ends such a task Canceled, and awaiting it rethrows the very
+        // exception. The non-async entry points hand it to an async helper that rethrows it, so the
+        // builder does exactly that again. Failure path only, so it may allocate.
         private static void EmitCancellationHelpers(StringBuilder sb)
         {
-            sb.AppendLine("        private static global::System.Threading.Tasks.ValueTask<T> __CanceledValueTask<T>(global::System.OperationCanceledException exception)");
+            sb.AppendLine("        private static async global::System.Threading.Tasks.ValueTask<T> __CanceledValueTask<T>(global::System.OperationCanceledException exception)");
             sb.AppendLine("        {");
-            sb.AppendLine("            var source = new global::System.Threading.Tasks.TaskCompletionSource<T>();");
-            sb.AppendLine("            source.TrySetCanceled(exception.CancellationToken);");
-            sb.AppendLine("            return new global::System.Threading.Tasks.ValueTask<T>(source.Task);");
+            sb.AppendLine("            await global::System.Threading.Tasks.Task.CompletedTask;");
+            sb.AppendLine("            global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();");
+            sb.AppendLine("            return default!;");
             sb.AppendLine("        }");
             sb.AppendLine();
-            sb.AppendLine("        private static global::System.Threading.Tasks.ValueTask __CanceledValueTask(global::System.OperationCanceledException exception)");
-            sb.AppendLine("            => new global::System.Threading.Tasks.ValueTask(__CanceledValueTask<bool>(exception).AsTask());");
+            sb.AppendLine("        private static async global::System.Threading.Tasks.ValueTask __CanceledValueTask(global::System.OperationCanceledException exception)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            await global::System.Threading.Tasks.Task.CompletedTask;");
+            sb.AppendLine("            global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception).Throw();");
+            sb.AppendLine("        }");
             sb.AppendLine();
         }
 
