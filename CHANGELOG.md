@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.0.4](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/compare/v7.0.3...v7.0.4) (2026-12-18)
+
+
+### Bug Fixes
+
+* generate the resilience and cache settings instead of reading attributes at run time ([d0f0d06](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/commit/d0f0d0654f8251025ba58486606a6103d71cac4f))
+
 ## [7.0.3](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/compare/v7.0.2...v7.0.3) (2026-12-12)
 
 

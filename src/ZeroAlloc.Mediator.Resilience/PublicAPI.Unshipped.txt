@@ -1,3 +1,1 @@
 #nullable enable
-static ZeroAlloc.Mediator.Resilience.ResilienceRequestSettings.Register<TRequest>(ZeroAlloc.Mediator.Resilience.MediatorRetryAttribute? retry, ZeroAlloc.Mediator.Resilience.MediatorCircuitBreakerAttribute? circuitBreaker, ZeroAlloc.Mediator.Resilience.MediatorTimeoutAttribute? timeout) -> void
-ZeroAlloc.Mediator.Resilience.ResilienceRequestSettings

@@ -1,3 +1,1 @@
 #nullable enable
-static ZeroAlloc.Mediator.Cache.CacheRequestSettings.Register<TRequest>(ZeroAlloc.Mediator.Cache.CacheResponseAttribute? cacheResponse) -> void
-ZeroAlloc.Mediator.Cache.CacheRequestSettings
