@@ -1,6 +1,7 @@
 #nullable enable
 static ZeroAlloc.Mediator.Resilience.MediatorResilienceServiceCollectionExtensions.WithResilience(this ZeroAlloc.Mediator.IMediatorBuilder! builder) -> ZeroAlloc.Mediator.IMediatorBuilder!
 static ZeroAlloc.Mediator.Resilience.ResilienceBehavior.Handle<TRequest, TResponse, TState>(TRequest request, TState state, System.Threading.CancellationToken ct, System.Func<TRequest, TState, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<TResponse>>! next) -> System.Threading.Tasks.ValueTask<TResponse>
+static ZeroAlloc.Mediator.Resilience.ResilienceRequestSettings.Register<TRequest>(ZeroAlloc.Mediator.Resilience.MediatorRetryAttribute? retry, ZeroAlloc.Mediator.Resilience.MediatorCircuitBreakerAttribute? circuitBreaker, ZeroAlloc.Mediator.Resilience.MediatorTimeoutAttribute? timeout) -> void
 ZeroAlloc.Mediator.Resilience.MediatorCircuitBreakerAttribute
 ZeroAlloc.Mediator.Resilience.MediatorCircuitBreakerAttribute.HalfOpenProbes.get -> int
 ZeroAlloc.Mediator.Resilience.MediatorCircuitBreakerAttribute.HalfOpenProbes.init -> void
@@ -26,3 +27,4 @@ ZeroAlloc.Mediator.Resilience.MediatorTimeoutAttribute.Ms.get -> int
 ZeroAlloc.Mediator.Resilience.MediatorTimeoutAttribute.Ms.init -> void
 ZeroAlloc.Mediator.Resilience.ResilienceBehavior
 ZeroAlloc.Mediator.Resilience.ResilienceBehavior.ResilienceBehavior() -> void
+ZeroAlloc.Mediator.Resilience.ResilienceRequestSettings

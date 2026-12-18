@@ -1,8 +1,10 @@
 #nullable enable
 static ZeroAlloc.Mediator.Cache.CacheBehavior.Handle<TRequest, TResponse, TState>(TRequest request, TState state, System.Threading.CancellationToken ct, System.Func<TRequest, TState, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<TResponse>>! next) -> System.Threading.Tasks.ValueTask<TResponse>
+static ZeroAlloc.Mediator.Cache.CacheRequestSettings.Register<TRequest>(ZeroAlloc.Mediator.Cache.CacheResponseAttribute? cacheResponse) -> void
 static ZeroAlloc.Mediator.Cache.MediatorCacheServiceCollectionExtensions.WithCache(this ZeroAlloc.Mediator.IMediatorBuilder! builder) -> ZeroAlloc.Mediator.IMediatorBuilder!
 ZeroAlloc.Mediator.Cache.CacheBehavior
 ZeroAlloc.Mediator.Cache.CacheBehavior.CacheBehavior() -> void
+ZeroAlloc.Mediator.Cache.CacheRequestSettings
 ZeroAlloc.Mediator.Cache.CacheResponseAttribute
 ZeroAlloc.Mediator.Cache.CacheResponseAttribute.CacheResponseAttribute() -> void
 ZeroAlloc.Mediator.Cache.CacheResponseAttribute.Sliding.get -> bool
