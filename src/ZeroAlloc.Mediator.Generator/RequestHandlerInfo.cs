@@ -46,7 +46,20 @@ namespace ZeroAlloc.Mediator.Generator
         /// </summary>
         public bool IsStateless { get; }
 
-        public RequestHandlerInfo(string requestTypeName, string responseTypeName, string handlerTypeName, bool isRequestValueType, bool hasParameterlessConstructor, LocationInfo? handlerLocation, int? lifetime, bool isAbstract, bool hasPublicConstructor, bool isStateless)
+        /// <summary>
+        /// The arguments of the request type's <c>ResilienceRequestSettings.Register</c> call: an
+        /// expression that rebuilds each of [MediatorRetry], [MediatorCircuitBreaker] and
+        /// [MediatorTimeout] as declared on the request, or <c>null</c> for one it does not carry.
+        /// </summary>
+        public string ResilienceSettings { get; }
+
+        /// <summary>
+        /// The argument of the request type's <c>CacheRequestSettings.Register</c> call: an
+        /// expression that rebuilds its [CacheResponse], or <c>null</c> when it has none.
+        /// </summary>
+        public string CacheSettings { get; }
+
+        public RequestHandlerInfo(string requestTypeName, string responseTypeName, string handlerTypeName, bool isRequestValueType, bool hasParameterlessConstructor, LocationInfo? handlerLocation, int? lifetime, bool isAbstract, bool hasPublicConstructor, bool isStateless, string resilienceSettings, string cacheSettings)
         {
             RequestTypeName = requestTypeName;
             ResponseTypeName = responseTypeName;
@@ -58,13 +71,15 @@ namespace ZeroAlloc.Mediator.Generator
             IsAbstract = isAbstract;
             HasPublicConstructor = hasPublicConstructor;
             IsStateless = isStateless;
+            ResilienceSettings = resilienceSettings;
+            CacheSettings = cacheSettings;
         }
 
         /// <summary>This model without its location, for the emitted source.</summary>
         public RequestHandlerInfo WithoutLocation() =>
             HandlerLocation is null
                 ? this
-                : new RequestHandlerInfo(RequestTypeName, ResponseTypeName, HandlerTypeName, IsRequestValueType, HasParameterlessConstructor, null, Lifetime, IsAbstract, HasPublicConstructor, IsStateless);
+                : new RequestHandlerInfo(RequestTypeName, ResponseTypeName, HandlerTypeName, IsRequestValueType, HasParameterlessConstructor, null, Lifetime, IsAbstract, HasPublicConstructor, IsStateless, ResilienceSettings, CacheSettings);
 
         public bool Equals(RequestHandlerInfo? other)
         {
@@ -78,7 +93,9 @@ namespace ZeroAlloc.Mediator.Generator
                 && Lifetime == other.Lifetime
                 && IsAbstract == other.IsAbstract
                 && HasPublicConstructor == other.HasPublicConstructor
-                && IsStateless == other.IsStateless;
+                && IsStateless == other.IsStateless
+                && ResilienceSettings == other.ResilienceSettings
+                && CacheSettings == other.CacheSettings;
         }
 
         public override bool Equals(object? obj)
@@ -101,6 +118,8 @@ namespace ZeroAlloc.Mediator.Generator
                 hash = hash * 31 + IsAbstract.GetHashCode();
                 hash = hash * 31 + HasPublicConstructor.GetHashCode();
                 hash = hash * 31 + IsStateless.GetHashCode();
+                hash = hash * 31 + ResilienceSettings.GetHashCode();
+                hash = hash * 31 + CacheSettings.GetHashCode();
                 return hash;
             }
         }

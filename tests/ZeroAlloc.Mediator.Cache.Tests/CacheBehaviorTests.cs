@@ -39,6 +39,12 @@ public sealed class SlidingCachedRequestHandler : IRequestHandler<SlidingCachedR
     public ValueTask<string> Handle(SlidingCachedRequest request, CancellationToken ct) => ValueTask.FromResult(string.Empty);
 }
 
+// No handler on purpose: the generator registers only the request types this assembly
+// dispatches, so this one stands for a dispatch compiled by an older generator.
+#pragma warning disable ZAM001
+public readonly record struct UnregisteredCacheRequest(int Value) : IRequest<int>;
+#pragma warning restore ZAM001
+
 [Collection("non-parallel")]
 public class CacheBehaviorTests : IDisposable
 {
@@ -46,11 +52,36 @@ public class CacheBehaviorTests : IDisposable
 
     public CacheBehaviorTests()
     {
+        // These tests call the behavior directly, not through a generated Send, so they run the
+        // generated registration themselves.
+        _ = ZeroAlloc.Mediator.Mediator.RequestSettings.Registered;
         _cache = new MemoryCache(new MemoryCacheOptions());
         CacheBehaviorState.SetCache(_cache);
     }
 
     public void Dispose() => _cache.Dispose();
+
+    [Fact]
+    public async Task Handle_UnregisteredRequest_ThrowsNamingTheGenerator()
+    {
+        static ValueTask<int> Next(UnregisteredCacheRequest r, IServiceProvider? _, CancellationToken c) => ValueTask.FromResult(0);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => CacheBehavior.Handle(new UnregisteredCacheRequest(1), (IServiceProvider?)null, CancellationToken.None, Next).AsTask());
+
+        Assert.Contains("ZeroAlloc.Mediator.Generator", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Register_SecondCallForTheSameType_KeepsTheFirstSettings()
+    {
+        var first = CacheSettings<UncachedRequest>.Current;
+
+        CacheRequestSettings.Register<UncachedRequest>(new CacheResponseAttribute { TtlMs = 10 });
+
+        Assert.Same(first, CacheSettings<UncachedRequest>.Current);
+        Assert.Null(CacheSettings<UncachedRequest>.Current!.Attribute);
+    }
 
     [Fact]
     public async Task Handle_RequestWithoutAttribute_PassesThrough()

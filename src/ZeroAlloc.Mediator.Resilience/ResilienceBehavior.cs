@@ -15,13 +15,18 @@ public sealed class ResilienceBehavior : IPipelineBehavior
         Func<TRequest, TState, CancellationToken, ValueTask<TResponse>> next)
         where TRequest : IRequest<TResponse>
     {
-        var retry    = ResilienceAttributeCache<TRequest>.Retry;
-        var cb       = ResilienceAttributeCache<TRequest>.CircuitBreaker;
-        var timeout  = ResilienceAttributeCache<TRequest>.Timeout;
+        var policies = ResiliencePolicies<TRequest>.Current
+            ?? throw ResiliencePolicies<TRequest>.NotRegistered();
 
         // Fast path: no policies on this request type.
-        if (retry is null && cb is null && timeout is null)
+        if (policies.IsEmpty)
             return await next(request, state, ct).ConfigureAwait(false);
+
+        policies.Fault?.Throw();
+
+        var retry   = policies.Retry;
+        var cb      = policies.CircuitBreaker;
+        var timeout = policies.Timeout;
 
         // Circuit breaker fast-reject (no attempt even started).
         if (cb is not null && !cb.CanExecute())

@@ -36,7 +36,13 @@ public sealed class CacheKeyTests : IDisposable
 {
     private readonly MemoryCache _cache = new(new MemoryCacheOptions());
 
-    public CacheKeyTests() => CacheBehaviorState.SetCache(_cache);
+    public CacheKeyTests()
+    {
+        // These tests call the behavior directly, not through a generated Send, so they run the
+        // generated registration themselves.
+        _ = ZeroAlloc.Mediator.Mediator.RequestSettings.Registered;
+        CacheBehaviorState.SetCache(_cache);
+    }
 
     public void Dispose()
     {
