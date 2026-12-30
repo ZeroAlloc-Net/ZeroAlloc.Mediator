@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.0.5](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/compare/v7.0.4...v7.0.5) (2026-12-30)
+
+
+### Performance Improvements
+
+* skip the async state machine in Send and Publish when nothing listens ([#497](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/issues/497)) ([fa11a0c](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/commit/fa11a0c3f6824520370dfe1746ea5a2c26a4213a))
+
 ## [7.0.4](https://github.com/ZeroAlloc-Net/ZeroAlloc.Mediator/compare/v7.0.3...v7.0.4) (2026-12-18)
 
 
