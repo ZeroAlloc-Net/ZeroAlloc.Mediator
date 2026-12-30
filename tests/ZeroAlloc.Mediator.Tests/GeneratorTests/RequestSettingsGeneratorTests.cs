@@ -112,6 +112,26 @@ public class RequestSettingsGeneratorTests
     }
 
     [Fact]
+    public void RegistrationGuard_PrecedesTheListenerCheck()
+    {
+        // Send splits on whether the ActivitySource has listeners; the registration must have run
+        // whichever way it goes, so the guard comes first.
+        var (output, _) = GeneratorTestHelper.RunGenerator(Source, BridgeReferences());
+
+        const string guard = "_ = global::ZeroAlloc.Mediator.Mediator.RequestSettings.Registered;";
+        const string check = "if (_activitySource.HasListeners())";
+        var entries = output.Split("return __SendWithActivity(request, ct);");
+        Assert.Equal(5, entries.Length);
+        foreach (var beforeCall in entries[..^1])
+        {
+            var checkAt = beforeCall.LastIndexOf(check, StringComparison.Ordinal);
+            var guardAt = beforeCall.LastIndexOf(guard, StringComparison.Ordinal);
+            var signatureAt = beforeCall.LastIndexOf(" __SendCore(", StringComparison.Ordinal);
+            Assert.True(signatureAt < guardAt && guardAt < checkAt, "guard missing before the listener check");
+        }
+    }
+
+    [Fact]
     public void EmittedRegistration_Compiles()
     {
         var references = GeneratorTestHelper.CompilableReferences();

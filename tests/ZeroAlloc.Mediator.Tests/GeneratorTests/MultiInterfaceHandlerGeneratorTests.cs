@@ -47,8 +47,8 @@ public class MultiInterfaceHandlerGeneratorTests
             """);
 
         // Static Mediator: a Publish per notification, each calling the shared handler.
-        Assert.Contains("public static async ValueTask Publish(global::TestApp.OrderPlaced notification, CancellationToken ct = default)", output);
-        Assert.Contains("public static async ValueTask Publish(global::TestApp.OrderShipped notification, CancellationToken ct = default)", output);
+        Assert.Contains("public static ValueTask Publish(global::TestApp.OrderPlaced notification, CancellationToken ct = default)", output);
+        Assert.Contains("public static ValueTask Publish(global::TestApp.OrderShipped notification, CancellationToken ct = default)", output);
         Assert.Equal(2, Count(output, "await (_auditHandlerFactory?.Invoke() ?? (_auditHandlerInstance ?? __CreateAuditHandlerInstance())).Handle(notification, ct);"));
 
         // MediatorService: both Publish methods resolve the one concrete registration.
@@ -72,13 +72,15 @@ public class MultiInterfaceHandlerGeneratorTests
             }
             """);
 
-        Assert.Contains("public static async ValueTask<string> Send(global::TestApp.GetName request, CancellationToken ct = default)", output);
-        Assert.Contains("public static async ValueTask<int> Send(global::TestApp.GetAge request, CancellationToken ct = default)", output);
-        Assert.Equal(2, Count(output, "var handler = _auditHandlerFactory?.Invoke() ?? (_auditHandlerInstance ?? __CreateAuditHandlerInstance());"));
+        Assert.Contains("public static ValueTask<string> Send(global::TestApp.GetName request, CancellationToken ct = default)", output);
+        Assert.Contains("public static ValueTask<int> Send(global::TestApp.GetAge request, CancellationToken ct = default)", output);
+        // Once in Send and once in the async twin that opens the span, per request type.
+        Assert.Equal(4, Count(output, "var handler = _auditHandlerFactory?.Invoke() ?? (_auditHandlerInstance ?? __CreateAuditHandlerInstance());"));
 
-        Assert.Contains("public async global::System.Threading.Tasks.ValueTask<string> Send(global::TestApp.GetName request, global::System.Threading.CancellationToken ct)", output);
-        Assert.Contains("public async global::System.Threading.Tasks.ValueTask<int> Send(global::TestApp.GetAge request, global::System.Threading.CancellationToken ct)", output);
-        Assert.Equal(2, Count(output, "GetRequiredService<global::TestApp.AuditHandler>(_services);"));
+        Assert.Contains("public global::System.Threading.Tasks.ValueTask<string> Send(global::TestApp.GetName request, global::System.Threading.CancellationToken ct)", output);
+        Assert.Contains("public global::System.Threading.Tasks.ValueTask<int> Send(global::TestApp.GetAge request, global::System.Threading.CancellationToken ct)", output);
+        // Resolved in Send and again in its async twin, per request type.
+        Assert.Equal(4, Count(output, "GetRequiredService<global::TestApp.AuditHandler>(_services);"));
 
         AssertSharedOnce(output);
     }
@@ -131,7 +133,8 @@ public class MultiInterfaceHandlerGeneratorTests
             }
             """);
 
-        Assert.Equal(2, Count(output, "var handler = _auditHandlerFactory?.Invoke() ?? (_auditHandlerInstance ?? __CreateAuditHandlerInstance());"));
+        // Once in Send and once in the async twin that opens the span, per request type.
+        Assert.Equal(4, Count(output, "var handler = _auditHandlerFactory?.Invoke() ?? (_auditHandlerInstance ?? __CreateAuditHandlerInstance());"));
         Assert.Equal(2, Count(output, "await (_auditHandlerFactory?.Invoke() ?? (_auditHandlerInstance ?? __CreateAuditHandlerInstance())).Handle(notification, ct);"));
         AssertSharedOnce(output);
     }
@@ -158,7 +161,8 @@ public class MultiInterfaceHandlerGeneratorTests
             }
             """);
 
-        Assert.Equal(1, Count(output, "var handler = _auditHandlerFactory?.Invoke() ?? (_auditHandlerInstance ?? __CreateAuditHandlerInstance());"));
+        // Once in Send and once in the async twin that opens the span.
+        Assert.Equal(2, Count(output, "var handler = _auditHandlerFactory?.Invoke() ?? (_auditHandlerInstance ?? __CreateAuditHandlerInstance());"));
         Assert.Equal(1, Count(output, "await (_auditHandlerFactory?.Invoke() ?? (_auditHandlerInstance ?? __CreateAuditHandlerInstance())).Handle(notification, ct);"));
         AssertSharedOnce(output);
     }

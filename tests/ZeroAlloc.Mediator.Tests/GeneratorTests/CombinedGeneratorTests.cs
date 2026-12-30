@@ -86,11 +86,11 @@ public class CombinedGeneratorTests
         Assert.Empty(diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
 
         // Send is generated with pipeline behavior inlined
-        Assert.Contains("public static async ValueTask<string> Send(global::TestApp.Ping request", output);
+        Assert.Contains("public static ValueTask<string> Send(global::TestApp.Ping request", output);
         Assert.Contains("LoggingBehavior.Handle", output);
 
         // Publish is generated for both notification types
-        Assert.Contains("public static async ValueTask Publish(global::TestApp.UserCreated notification", output);
+        Assert.Contains("public static ValueTask Publish(global::TestApp.UserCreated notification", output);
         Assert.Contains("public static", output);
 
         // Parallel notification uses Task.WhenAll

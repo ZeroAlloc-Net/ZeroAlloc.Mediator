@@ -102,6 +102,9 @@ solution and fails when a packed DLL references Roslyn above 5.0.0.
     adapter. It was 184 B before the provider became the pipeline state, which removed 128 B of
     `next` delegates.
   - 0 B: `IMediator.Send` through two awaiting behaviors with the singleton handler.
+  - 0 B: `Send`, static and `IMediator`, and a static `Publish` to one handler, when the handler's task
+    is still pending and nobody listens to the ActivitySource, in `ZeroAlloc.Mediator.PendingDispatch.Tests`.
+    That project references no bridge package: a bridge behavior applies to every request.
 - Test projects with gates set `<Optimize>true</Optimize>`: a Debug async state machine allocates
   248 to 344 B and fails the gates. `Cache.Tests` also sets `TieredCompilation=false`, because tier-0
   code boxes struct requests. Add both when you add a gate to another test project.
