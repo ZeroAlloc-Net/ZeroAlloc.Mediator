@@ -4,6 +4,8 @@
     <IsPackable>false</IsPackable>
     <!-- Optimized even in Debug: a Debug async state machine allocates more than Release and AOT. -->
     <Optimize>true</Optimize>
+    <!-- Tier-0 code can allocate where optimised code does not, so gates skip it. -->
+    <TieredCompilation>false</TieredCompilation>
     <!-- MA0048/MA0051: fixtures group request, handler and gate of one scenario. -->
     <NoWarn>$(NoWarn);MA0048;MA0051</NoWarn>
   </PropertyGroup>

@@ -34,13 +34,16 @@ The Roslyn source generator emits one strongly-typed overload per request type. 
 // Generated (simplified): called directly, no lookup
 public static ValueTask<OrderId> Send(
     PlaceOrderCommand request, CancellationToken ct = default)
+    => __InCallerContext((request, ct), static s => __SendCore(s.Item1, s.Item2));
+
+private static ValueTask<OrderId> __SendCore(PlaceOrderCommand request, CancellationToken ct)
 {
     if (_activitySource.HasListeners())
         return __SendWithActivity(request, ct);   // async body: opens the span, tags errors
     try
     {
         var handler = _placeOrderHandlerFactory?.Invoke() ?? new PlaceOrderHandler();
-        return handler.Handle(request, ct);       // the handler's own ValueTask, returned as is
+        return __Observe(handler.Handle(request, ct)); // the handler's own ValueTask, returned as is
     }
     catch (Exception ex)
     {
@@ -51,6 +54,8 @@ public static ValueTask<OrderId> Send(
 
 `Send` is not an `async` method. With nothing listening to the `ZeroAlloc.Mediator` `ActivitySource`, it returns whatever the handler returns, so there is no state machine to box even when the handler suspends. With a listener, the call goes to an `async` twin that keeps the span open for the whole handler lifetime. A handler that throws synchronously still surfaces the exception when the caller awaits, as before.
 
+`__InCallerContext` runs the dispatch the way the runtime starts an `async` method, so an `AsyncLocal` a handler or behavior writes before returning does not reach the caller. It uses a struct and a cached static lambda and allocates nothing. `__Observe` turns an already faulted task that holds an `OperationCanceledException` into a canceled one, as awaiting it did.
+
 Because the overload is resolved at compile time, the call site is a direct method invocation with no runtime type inspection or dictionary lookup.
 
 ### 2. Inlined pipeline behaviors
@@ -58,20 +63,20 @@ Because the overload is resolved at compile time, the call site is a direct meth
 Behaviors become nested static lambda calls, not a list to iterate.
 
 ```csharp
-// Generated (simplified) with 2 behaviors, same entry point as above
-public static ValueTask<OrderId> Send(PlaceOrderCommand request, CancellationToken ct = default)
+// Generated (simplified) with 2 behaviors, same Send as above
+private static ValueTask<OrderId> __SendCore(PlaceOrderCommand request, CancellationToken ct)
 {
     if (_activitySource.HasListeners())
         return __SendWithActivity(request, ct);
     try
     {
-        return LoggingBehavior.Handle<PlaceOrderCommand, OrderId, IServiceProvider?>(request, null, ct,
+        return __Observe(LoggingBehavior.Handle<PlaceOrderCommand, OrderId, IServiceProvider?>(request, null, ct,
             static (r1, s1, c1) => ValidationBehavior.Handle<PlaceOrderCommand, OrderId, IServiceProvider?>(r1, s1, c1,
                 static (r2, s2, c2) =>
                 {
                     var handler = _placeOrderHandlerFactory?.Invoke() ?? new PlaceOrderHandler();
                     return handler.Handle(r2, c2);
-                }));
+                })));
     }
     catch (Exception ex)
     {
@@ -111,13 +116,14 @@ A handler that returns a task that has not completed yet is the common case in r
 |---|---:|---:|
 | `Mediator.Send`, with or without a pipeline behavior that forwards `next` | 0 B | 248 B |
 | `IMediator.Send`, with or without a pipeline behavior that forwards `next` | 0 B | 144 B |
-| `Mediator.Publish`, one handler, or the last of several pending | 0 B | 240 B |
+| Sequential `Mediator.Publish`, one handler, or the last of several pending | 0 B | 240 B |
 | `Mediator.Publish`, two handlers, the first pending | 248 B | 240 B |
 | `IMediator.Publish`, one handler | 152 B | 152 B |
 | `IMediator.Publish`, two handlers, the first pending | 160 B | 160 B |
 
 The handler's own task is returned as is, so the generated code adds nothing. The exceptions:
 
+- A `[ParallelNotification]` publish with a pending handler allocates its tasks, a `Task[]` and `Task.WhenAll`, as described under [Tips for Maximum Performance](#tips-for-maximum-performance).
 - A sequential `Publish` must run the second handler after the first one finishes, so when a handler that is not the last is pending, the rest of the publish continues in an `async` method. That method's state machine is the 248 B.
 - `IMediator.Publish` is still an `async` method, because its handler loop is followed by an enumeration of `INotificationHandler<T>` from the container. A pending handler boxes its state machine.
 - A pipeline behavior that awaits `next` is an `async` method, and boxes its own state machine when `next` is pending. The bridge packages' behaviors apply to every request and are such behaviors, so with them referenced a pending `Send` allocates for each one.

@@ -126,7 +126,7 @@ public class RequestSettingsGeneratorTests
         {
             var checkAt = beforeCall.LastIndexOf(check, StringComparison.Ordinal);
             var guardAt = beforeCall.LastIndexOf(guard, StringComparison.Ordinal);
-            var signatureAt = beforeCall.LastIndexOf(" Send(", StringComparison.Ordinal);
+            var signatureAt = beforeCall.LastIndexOf(" __SendCore(", StringComparison.Ordinal);
             Assert.True(signatureAt < guardAt && guardAt < checkAt, "guard missing before the listener check");
         }
     }

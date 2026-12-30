@@ -1098,7 +1098,7 @@ namespace ZeroAlloc.Mediator.Generator
                 .Concat(validNotifications.Select(h => (h.HandlerTypeName, IsCached(h.HasParameterlessConstructor, h.IsAbstract, h.IsStateless))))
                 .Concat(validStreams.Select(h => (h.HandlerTypeName, IsCached(h.HasParameterlessConstructor, h.IsAbstract, h.IsStateless)))));
 
-            EmitCancellationHelpers(sb);
+            EmitDispatchHelpers(sb);
 
             // Emit Send methods
             foreach (var handler in validRequests)
@@ -1165,12 +1165,52 @@ namespace ZeroAlloc.Mediator.Generator
             }
         }
 
+        // The other things the async methods did for their caller, kept by the non-async entry points.
+        // __InCallerContext runs a dispatch through AsyncValueTaskMethodBuilder.Start, as an async
+        // method does, so what a handler changes in the ExecutionContext, an AsyncLocal included, or
+        // in the SynchronizationContext is undone before the caller continues. The state is a tuple
+        // and the delegate a cached static lambda, so it allocates nothing. __Observe rethrows an
+        // already faulted task inside the entry point's try, so a task faulted with an
+        // OperationCanceledException ends Canceled, as awaiting it did.
+        private static void EmitCallerContextHelpers(StringBuilder sb)
+        {
+            sb.AppendLine("        private struct __ContextBoundary<TState, TResult> : global::System.Runtime.CompilerServices.IAsyncStateMachine");
+            sb.AppendLine("        {");
+            sb.AppendLine("            public TState State;");
+            sb.AppendLine("            public global::System.Func<TState, TResult> Dispatch;");
+            sb.AppendLine("            public TResult Result;");
+            sb.AppendLine("            public void MoveNext() => Result = Dispatch(State);");
+            sb.AppendLine("            public void SetStateMachine(global::System.Runtime.CompilerServices.IAsyncStateMachine stateMachine) { }");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        private static TResult __InCallerContext<TState, TResult>(TState state, global::System.Func<TState, TResult> dispatch)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            var boundary = new __ContextBoundary<TState, TResult> { State = state, Dispatch = dispatch };");
+            sb.AppendLine("            default(global::System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder).Start(ref boundary);");
+            sb.AppendLine("            return boundary.Result;");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        private static global::System.Threading.Tasks.ValueTask<T> __Observe<T>(global::System.Threading.Tasks.ValueTask<T> task)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            if (task.IsFaulted) task.GetAwaiter().GetResult();");
+            sb.AppendLine("            return task;");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+            sb.AppendLine("        private static global::System.Threading.Tasks.ValueTask __Observe(global::System.Threading.Tasks.ValueTask task)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            if (task.IsFaulted) task.GetAwaiter().GetResult();");
+            sb.AppendLine("            return task;");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+        }
+
         // What the async methods did with an OperationCanceledException thrown before a task was
         // returned: the async builder ends such a task Canceled, and awaiting it rethrows the very
         // exception. The non-async entry points hand it to an async helper that rethrows it, so the
         // builder does exactly that again. Failure path only, so it may allocate.
-        private static void EmitCancellationHelpers(StringBuilder sb)
+        private static void EmitDispatchHelpers(StringBuilder sb)
         {
+            EmitCallerContextHelpers(sb);
             sb.AppendLine("        private static async global::System.Threading.Tasks.ValueTask<T> __CanceledValueTask<T>(global::System.OperationCanceledException exception)");
             sb.AppendLine("        {");
             sb.AppendLine("            await global::System.Threading.Tasks.Task.CompletedTask;");
@@ -1253,6 +1293,11 @@ namespace ZeroAlloc.Mediator.Generator
             sb.AppendLine(string.Format(
                 "        public static ValueTask<{0}> Send({1} request, CancellationToken ct = default)",
                 handler.ResponseTypeName, handler.RequestTypeName));
+            sb.AppendLine("            => __InCallerContext((request, ct), static __s => __SendCore(__s.Item1, __s.Item2));");
+            sb.AppendLine();
+            sb.AppendLine(string.Format(
+                "        private static ValueTask<{0}> __SendCore({1} request, CancellationToken ct)",
+                handler.ResponseTypeName, handler.RequestTypeName));
             sb.AppendLine("        {");
             EmitEntryProlog(sb, guardRequestSettings && applicablePipelines.Count > 0);
             if (chain is null)
@@ -1260,11 +1305,11 @@ namespace ZeroAlloc.Mediator.Generator
                 var fieldName = GetFactoryFieldName(handler.HandlerTypeName);
                 var fallback = GetFallbackExpression(handler.HandlerTypeName, handler.HasParameterlessConstructor, handler.IsAbstract, handler.IsStateless);
                 sb.AppendLine(string.Format("                var handler = {0}?.Invoke() ?? {1};", fieldName, fallback));
-                sb.AppendLine("                return handler.Handle(request, ct);");
+                sb.AppendLine("                return __Observe(handler.Handle(request, ct));");
             }
             else
             {
-                sb.AppendLine(string.Format("                return {0};", chain));
+                sb.AppendLine(string.Format("                return __Observe({0});", chain));
             }
             sb.AppendLine("            }");
             sb.AppendLine("            catch (global::System.OperationCanceledException __oce)");
@@ -1364,6 +1409,11 @@ namespace ZeroAlloc.Mediator.Generator
                 sb.AppendLine(string.Format(
                     "        public static ValueTask Publish({0} notification, CancellationToken ct = default)",
                     notificationType));
+                sb.AppendLine("            => __InCallerContext((notification, ct), static __s => __PublishCore(__s.Item1, __s.Item2));");
+                sb.AppendLine();
+                sb.AppendLine(string.Format(
+                    "        private static ValueTask __PublishCore({0} notification, CancellationToken ct)",
+                    notificationType));
                 sb.AppendLine("        {");
                 sb.AppendLine("            if (_activitySource.HasListeners())");
                 sb.AppendLine("                return __PublishWithActivity(notification, ct);");
@@ -1398,7 +1448,7 @@ namespace ZeroAlloc.Mediator.Generator
                         if (i == allHandlers.Count - 1)
                         {
                             // Nothing runs after the last handler, so its task is the publish.
-                            sb.AppendLine(string.Format("                return __t{0};", i));
+                            sb.AppendLine(string.Format("                return __Observe(__t{0});", i));
                             continue;
                         }
 
@@ -1932,7 +1982,7 @@ namespace ZeroAlloc.Mediator.Generator
                 sb.AppendLine("        public MediatorService(global::System.IServiceProvider services) => _services = services;");
             }
             sb.AppendLine();
-            EmitCancellationHelpers(sb);
+            EmitDispatchHelpers(sb);
 
             // Request handlers — resolve from injected provider, wrap in pipeline behaviors,
             // and instrument with the same activity span as the static path.
@@ -1978,16 +2028,21 @@ namespace ZeroAlloc.Mediator.Generator
                 sb.AppendLine(string.Format(
                     "        public global::System.Threading.Tasks.ValueTask<{0}> Send({1} request, global::System.Threading.CancellationToken ct)",
                     handler.ResponseTypeName, handler.RequestTypeName));
+                sb.AppendLine("            => __InCallerContext((this, request, ct), static __s => __s.Item1.__SendCore(__s.Item2, __s.Item3));");
+                sb.AppendLine();
+                sb.AppendLine(string.Format(
+                    "        private global::System.Threading.Tasks.ValueTask<{0}> __SendCore({1} request, global::System.Threading.CancellationToken ct)",
+                    handler.ResponseTypeName, handler.RequestTypeName));
                 sb.AppendLine("        {");
                 EmitEntryProlog(sb, guardRequestSettings && applicablePipelines.Count > 0);
                 if (chain is null)
                 {
                     sb.AppendLine("                " + resolveHandler);
-                    sb.AppendLine("                return handler.Handle(request, ct);");
+                    sb.AppendLine("                return __Observe(handler.Handle(request, ct));");
                 }
                 else
                 {
-                    sb.AppendLine(string.Format("                return {0};", chain));
+                    sb.AppendLine(string.Format("                return __Observe({0});", chain));
                 }
                 sb.AppendLine("            }");
                 sb.AppendLine("            catch (global::System.OperationCanceledException __oce)");

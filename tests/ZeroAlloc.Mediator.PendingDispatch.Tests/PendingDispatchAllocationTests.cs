@@ -60,6 +60,57 @@ public sealed class CancelingEventHandler : INotificationHandler<CancelingEvent>
     public static readonly OperationCanceledException Thrown = new("sync cancel");
 }
 
+// Handlers that are not async, write an AsyncLocal and return a task that is still pending.
+public static class Ambient
+{
+    public static readonly AsyncLocal<string?> Value = new();
+}
+
+public readonly record struct AmbientRequest(int Id) : IRequest<int>;
+
+public readonly record struct AmbientEvent(int Id) : INotification;
+
+[HandlerLifetime(ServiceLifetime.Singleton)]
+public sealed class AmbientHandler : IRequestHandler<AmbientRequest, int>
+{
+    public ValueTask<int> Handle(AmbientRequest request, CancellationToken ct)
+    {
+        Ambient.Value.Value = "handler";
+        return new(Pending.Result.Task);
+    }
+}
+
+[HandlerLifetime(ServiceLifetime.Singleton)]
+public sealed class AmbientEventHandler : INotificationHandler<AmbientEvent>
+{
+    public ValueTask Handle(AmbientEvent notification, CancellationToken ct)
+    {
+        Ambient.Value.Value = "handler";
+        return new(Pending.Done.Task);
+    }
+}
+
+// Handlers that return an already faulted task holding an OperationCanceledException.
+public readonly record struct FaultedCancelRequest(int Id) : IRequest<int>;
+
+public readonly record struct FaultedCancelEvent(int Id) : INotification;
+
+[HandlerLifetime(ServiceLifetime.Singleton)]
+public sealed class FaultedCancelHandler : IRequestHandler<FaultedCancelRequest, int>
+{
+    public static readonly OperationCanceledException Thrown = new("faulted cancel");
+
+    public ValueTask<int> Handle(FaultedCancelRequest request, CancellationToken ct) => ValueTask.FromException<int>(Thrown);
+}
+
+[HandlerLifetime(ServiceLifetime.Singleton)]
+public sealed class FaultedCancelEventHandler : INotificationHandler<FaultedCancelEvent>
+{
+    public static readonly OperationCanceledException Thrown = new("faulted cancel");
+
+    public ValueTask Handle(FaultedCancelEvent notification, CancellationToken ct) => ValueTask.FromException(Thrown);
+}
+
 public static class Pending
 {
     // Replaced at the start of every test, so each one begins with tasks that are still pending.
@@ -253,6 +304,52 @@ public sealed class PendingDispatchAllocationTests : IDisposable
         Assert.Same(CancelingHandler.Thrown, await Caught(diSend));
         Assert.Same(CancelingEventHandler.Thrown, await Caught(publish));
         Assert.Same(CancelingEventHandler.Thrown, await Caught(diPublish));
+    }
+
+    // The async methods ran on their own copy of the execution context, so what a handler wrote to
+    // an AsyncLocal before returning never reached the caller, pending or not.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AsyncLocalWrittenByAHandler_DoesNotReachTheCaller(bool withListener)
+    {
+        using var listener = withListener ? Listen() : null;
+        Pending.Reset();
+        Ambient.Value.Value = "caller";
+
+        var send = Mediator.Send(new AmbientRequest(1));
+        Assert.Equal("caller", Ambient.Value.Value);
+        var diSend = _mediator.Send(new AmbientRequest(1), CancellationToken.None);
+        Assert.Equal("caller", Ambient.Value.Value);
+        var publish = Mediator.Publish(new AmbientEvent(1));
+        Assert.Equal("caller", Ambient.Value.Value);
+
+        Pending.Result.TrySetResult(1);
+        Pending.Done.TrySetResult();
+        await send.ConfigureAwait(true);
+        await diSend.ConfigureAwait(true);
+        await publish.ConfigureAwait(true);
+    }
+
+    // Awaiting a faulted task that holds an OperationCanceledException ended the async method
+    // Canceled. A handler that returns one already completed keeps that.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CompletedTaskFaultedWithCancellation_CancelsTheReturnedTask(bool withListener)
+    {
+        using var listener = withListener ? Listen() : null;
+
+        var send = Mediator.Send(new FaultedCancelRequest(1));
+        var diSend = _mediator.Send(new FaultedCancelRequest(1), CancellationToken.None);
+        var publish = Mediator.Publish(new FaultedCancelEvent(1));
+
+        Assert.True(send.IsCanceled);
+        Assert.True(diSend.IsCanceled);
+        Assert.True(publish.IsCanceled);
+        Assert.Same(FaultedCancelHandler.Thrown, await Caught(send));
+        Assert.Same(FaultedCancelHandler.Thrown, await Caught(diSend));
+        Assert.Same(FaultedCancelEventHandler.Thrown, await Caught(publish));
     }
 
     private static async Task<Exception> Caught(ValueTask<int> task)
