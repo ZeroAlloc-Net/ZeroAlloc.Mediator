@@ -49,7 +49,7 @@
                       ReferenceOutputAssembly="true" />
     <PackageReference Include="ZeroAlloc.Pipeline.Generators" Version="$(ZeroAllocPipelineGeneratorsVersion)" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <PackageReference Include="ZeroAlloc.Pipeline" Version="$(ZeroAllocPipelineVersion)" />
-    <PackageReference Include="ZeroAlloc.TestHelpers" Version="1.10.0">
+    <PackageReference Include="ZeroAlloc.TestHelpers" Version="1.10.2">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>contentfiles;build</IncludeAssets>
     </PackageReference>
