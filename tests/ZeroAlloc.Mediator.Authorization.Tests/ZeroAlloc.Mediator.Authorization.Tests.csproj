@@ -42,7 +42,7 @@
          [Policy]/[RequirePolicy]-decorated type in this compilation. A direct (non-transitive)
          package reference is required so the bundled analyzer DLL flows into this project. -->
     <PackageReference Include="ZeroAlloc.Authorization" Version="3.0.4" />
-    <PackageReference Include="ZeroAlloc.TestHelpers" Version="1.10.0">
+    <PackageReference Include="ZeroAlloc.TestHelpers" Version="1.10.2">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>contentfiles;build</IncludeAssets>
     </PackageReference>
